@@ -207,15 +207,8 @@ uint32_t plat_dnd_choose(int x, int y, uint32_t allowed, uint32_t preferred, con
 static IDropTargetVtbl dt_vtbl = { dt_query, dt_addref, dt_release, dt_enter, dt_over, dt_leave, dt_drop };
 static IDropTarget drop_target = { &dt_vtbl };
 
-static BOOL CALLBACK find_window(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
 bool plat_dnd_register(const PlatDropTarget *t) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_window, (LPARAM)&w);
+    HWND w = win_main_window();
     if (!w) return false;
     main_hwnd = w;
     target = t;
@@ -224,6 +217,7 @@ bool plat_dnd_register(const PlatDropTarget *t) {
     if (t->log) t->log("window %p class %ls", (void *)w, cls);
     RevokeDragDrop(w);          /* SDL's own, which only passes file names on */
     bool registered = SUCCEEDED(RegisterDragDrop(w, &drop_target));
+    if (t->log) t->log("registered %d", registered);
     if (!helper)
         CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDropTargetHelper, (void **)&helper);
     return registered;
@@ -386,6 +380,26 @@ bool plat_dnd_right_down(void) {
 bool plat_dnd_button_down(void) {
     int vk = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
+}
+
+static bool of_this_app(HWND w) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+/* The keys come first: Windows gives the mouse to a drag that starts before the other window opens. */
+bool plat_dnd_elsewhere(void) {
+    if (!main_hwnd) return false;
+    if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) return true;
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_TAB) & 0x8000)) return true;
+    HWND front = GetForegroundWindow();     /* none for a moment while the front changes */
+    if (front && !of_this_app(front)) return true;
+    POINT p;
+    if (!GetCursorPos(&p)) return false;
+    HWND at = WindowFromPoint(p);           /* a preview of a helper process is a child of a window of this app: look at the root */
+    if (at) at = GetAncestor(at, GA_ROOT);
+    return at && !of_this_app(at);
 }
 
 /* ---- tabs between windows ------------------------------------------------------------------------------------- */

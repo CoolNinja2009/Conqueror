@@ -69,7 +69,7 @@ const char *picker_title(void) { return picker.title; }
 int picker_result(void) { return picker.result; }
 
 void picker_start(void) {
-    app.split = false;
+    app_split(false);
     app.sidebar = true;
     app_new_tab(picker.dir[0] ? LOC_DIR : LOC_HOME, picker.dir, true);
 }
@@ -220,6 +220,19 @@ void picker_accept(Tab *t) {
     Picker *p = &picker;
     if (p->done || p->waiting) return;
     p->error = NULL;
+    int board = p->edited ? 0 : picker_board_count();
+    if (board) {
+        wchar_t **all = calloc((size_t)board, sizeof *all);
+        int k = 0;
+        for (; all && k < board && (all[k] = calloc(ADDR_MAX, sizeof **all)) != NULL; k++) {
+            wcsncpy(all[k], picker_board_path(k), ADDR_MAX - 1);
+            if (plat_attrs(all[k]) == PLAT_ATTR_INVALID) p->error = "File not found. Copy it again, then paste.";
+        }
+        if (k == board && !p->error) { if (k == 1) choose(t, all[0]); else picker_commit(t, all, k); }
+        for (int i = 0; i < k; i++) free(all[i]);
+        free(all);
+        return;
+    }
     if (t->arc || t->remote) { p->error = "Choose a local or network folder."; return; }
     wchar_t path[ADDR_MAX];
     /* a folder that the user made a moment ago: the list does not show it yet, so it is not selected */

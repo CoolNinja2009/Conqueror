@@ -1,5 +1,6 @@
 /* session_end.c: see plat_session.h. The hold is a subclass of the main window: Windows lets only a program with a visible window keep
  * the session, and the window of Bare stays as it is. */
+#include "win.h"
 #include <windows.h>
 #include <commctrl.h>
 #include <stdlib.h>
@@ -34,12 +35,6 @@ static LRESULT CALLBACK hold_proc(HWND w, UINT m, WPARAM wp, LPARAM lp, UINT_PTR
     return DefSubclassProc(w, m, wp, lp);
 }
 
-static BOOL CALLBACK find_window(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
 static void hold_on(HWND w, const char *why, void (*wake)(void)) {
     wchar_t text[256];
     if (!MultiByteToWideChar(CP_UTF8, 0, why, -1, text, 256)) text[0] = 0;
@@ -62,7 +57,7 @@ void plat_session_hold(const char *why, void (*wake)(void)) {
     }
     if (H.on && H.w && !strncmp(shown, why, sizeof shown - 1)) return;
     HWND w = H.w;
-    if (!w) EnumThreadWindows(GetCurrentThreadId(), find_window, (LPARAM)&w);
+    if (!w) w = win_main_window();
     if (!w) return;                                   /* no window yet: the next call */
     strncpy_s(shown, sizeof shown, why, _TRUNCATE);
     hold_on(w, why, wake);

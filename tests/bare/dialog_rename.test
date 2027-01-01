@@ -1,0 +1,10 @@
+# args: --picker open --dir {files}
+# The name field follows a new name of the selected file.
+click cell "notes.txt"
+expect #pick_name value "notes.txt"
+key f2
+key shortcut+a
+type "new.txt"
+key enter
+expect row "new.txt"
+expect #pick_name value "new.txt"

@@ -21,20 +21,6 @@
 
 #include "../plat_quick.h"
 
-/* ---- the main window ------------------------------------------------------------------------------------------ */
-
-static BOOL CALLBACK find_main(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
-static HWND main_window(void) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&w);
-    return w;
-}
-
 static bool to_utf8(const wchar_t *w, char *out, int cap) {
     if (!out || cap < 1) return false;
     out[0] = 0;
@@ -97,7 +83,7 @@ static HRESULT STDMETHODCALLTYPE fr_accel(IPreviewHandlerFrame *self, MSG *m) {
     (void)self;
     if (m && (m->message == WM_KEYDOWN || m->message == WM_SYSKEYDOWN) && m->wParam == VK_ESCAPE) {
         InterlockedExchange(&escape_seen, 1);
-        HWND w = main_window();
+        HWND w = win_main_window();
         if (w) SetForegroundWindow(w);
         return S_OK;
     }
@@ -133,7 +119,7 @@ static bool host_make(HWND owner) {
 }
 
 static void host_place(int x, int y, int w, int h, bool shown) {
-    HWND owner = main_window();
+    HWND owner = win_main_window();
     if (!host || !owner) return;
     POINT p = { x, y };
     ClientToScreen(owner, &p);
@@ -213,7 +199,7 @@ void plat_qprev_close(void) {
 bool plat_qprev_open(const PlatChar *path, int x, int y, int w, int h) {
     plat_qprev_close();
     CLSID c;
-    HWND owner = main_window();
+    HWND owner = win_main_window();
     if (!path || !owner || !handler_clsid(path, &c)) return false;
     /* most handlers run in the surrogate process of the system (prevhost.exe); some only in this process */
     IPreviewHandler *ph = NULL;

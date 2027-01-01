@@ -713,7 +713,6 @@ static void restart_name_search(Tab *t) {
 void tabs_set_goz(bool on) {
     db_set_bool("search.use_goz", on);
     for (int i = 0; i < app.tab_count; i++) restart_name_search(app.tabs[i]);
-    restart_name_search(app.pane2);
 }
 
 bool tabs_search_documents(void) { return db_get_bool("search.documents", true) && docsearch_available(); }
@@ -729,7 +728,6 @@ static void restart_content_search(Tab *t) {
 void tabs_set_search_documents(bool on) {
     db_set_bool("search.documents", on);
     for (int i = 0; i < app.tab_count; i++) restart_content_search(app.tabs[i]);
-    restart_content_search(app.pane2);
 }
 
 void tabs_set_keep_document_text(bool on) {
@@ -746,7 +744,6 @@ static void refresh_global(Tab *t) {
 
 void tabs_refresh_global_search(void) {
     for (int i = 0; i < app.tab_count; i++) refresh_global(app.tabs[i]);
-    refresh_global(app.pane2);
 }
 
 static void refresh_indexed_query(Tab *t) {
@@ -755,7 +752,6 @@ static void refresh_indexed_query(Tab *t) {
 
 void tabs_catalog_updated(void) {
     for (int i = 0; i < app.tab_count; i++) refresh_indexed_query(app.tabs[i]);
-    refresh_indexed_query(app.pane2);
 }
 
 static void search_update(Tab *t) {
@@ -1358,7 +1354,7 @@ static void keep_replaced(Tab *t, const FsSnap *ns, uint64_t *anchor) {
 
 void tab_update(Tab *t) {
     if (t->asleep) {
-        if (t != front_tab() && t != app_other_pane()) return;
+        if (!app_tab_shown(t)) return;
         tab_wake(t);
     }
     if (t->kind != LOC_DIR && !t->filter[0] && !t->search && !t->search_q[0]) return;   /* the places */
@@ -1505,7 +1501,7 @@ void tab_update(Tab *t) {
         }
     }
     /* only on screen: a background tab's list isn't laid out, so the scroll would be lost (a restored session) */
-    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
+    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && app_tab_shown(t) && !ui_full_view_shown()) {
 
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;

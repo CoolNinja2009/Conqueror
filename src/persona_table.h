@@ -5,7 +5,7 @@
 #define CONQUEROR_PERSONA_TABLE_H
 
 enum { PG_c_cpp, PG_csharp, PG_java, PG_python, PG_js_ts, PG_web, PG_rust, PG_go, PG_shell, PG_sql, PG_lua, PG_php_ruby, PG_mobile, PG_lowlevel, PG_shader, PG_config, PG_notebook, PG_model, PG_dataset, PG_stats, PG_infra, PG_ai_agent, PG_dep_dir, PG_lock, PG_oss_meta, PG_build_meta, PG_dotfile, PG_binary, PG_gameengine, PG_mod, PG_rom, PG_gamesave, PG_minecraft, PG_diskimage, PG_exe, PG_archive, PG_torrent, PG_photo, PG_rawphoto, PG_png, PG_memeimg, PG_artproj, PG_vector, PG_model3d, PG_cad, PG_print3d, PG_font, PG_video, PG_videoproj, PG_subtitle, PG_audio, PG_lossless, PG_wav, PG_daw, PG_synth, PG_sheetmusic, PG_playlist, PG_ebook, PG_comic, PG_pdf, PG_worddoc, PG_sheet, PG_slides, PG_text, PG_markdown, PG_latex, PG_writing, PG_finance, PG_trading, PG_crypto, PG_security, PG_key, PG_log, PG_database, PG_backup, PG_email, PG_shortcut, PG_partial, PG_electronics, PG_gps, PG_anki, PG_chess, PG_astro, PG_bio, PG_dup, PG_screenshot, PG_camera, PG_episode, PG_app_install, PG_game_install, PG_COUNT };
-enum { PS_files, PS_bytes, PS_dirs, PS_depth, PS_desktop, PS_downloads, PS_flat, PS_old, PS_recent, PS_dated, PS_repos, PS_commits, PS_own, PS_ai, PS_conv, PS_merge, PS_lazy, PS_subjlen, PS_night, PS_weekend, PS_watched, PS_watchdone, PS_games, PS_apps, PS_videomb, PS_drives, PS_tests, PS_COUNT };
+enum { PS_files, PS_bytes, PS_dirs, PS_depth, PS_desktop, PS_downloads, PS_flat, PS_old, PS_recent, PS_dated, PS_repos, PS_commits, PS_own, PS_ai, PS_conv, PS_merge, PS_lazy, PS_subjlen, PS_night, PS_weekend, PS_watched, PS_watchdone, PS_games, PS_apps, PS_videomb, PS_drives, PS_tests, PS_projects, PS_codedays, PS_commitdays, PS_COUNT };
 
 static const char *const pt_group_labels[PG_COUNT] = {
     "C and C++ files",
@@ -127,6 +127,9 @@ static const char *const pt_scalar_labels[PS_COUNT] = {
     "",
     "",
     "",
+    "software projects",
+    "days with changes to code in the last year",
+    "days with commits in the last year",
 };
 
 /* sorted by name (strcmp), for a binary search */
@@ -620,23 +623,23 @@ typedef struct PtTitle {
     const short *apps;       /* the programs of the title, -1 at the end */
 } PtTitle;
 static const PtTitle pt_titles[80] = {
-    { "programmer", "Programmer", "You write code, and you write it yourself.", 0, false, { PG_c_cpp, PG_python, PG_js_ts, PG_java, PG_csharp, PG_config }, { PS_repos, PS_commits, -1, -1 }, pt_w_programmer, pt_a_programmer },
-    { "prototyper", "Prototyper", "A new app every week, and most of its code comes from a tool.", 0, false, { PG_ai_agent, PG_js_ts, PG_python, PG_web, PG_config, PG_markdown }, { PS_repos, PS_commits, PS_ai, PS_conv }, pt_w_prototyper, pt_a_prototyper },
-    { "webdev", "Web developer", "Components, pages and one more JavaScript framework.", 0, false, { PG_js_ts, PG_web, PG_config, PG_lock, PG_dep_dir, PG_build_meta }, { PS_repos, PS_commits, -1, -1 }, pt_w_webdev, pt_a_webdev },
-    { "systems", "Systems programmer", "Pointers, allocators and build files. You like the metal.", 0, false, { PG_c_cpp, PG_rust, PG_lowlevel, PG_binary, PG_build_meta, PG_shell }, { PS_repos, PS_commits, -1, -1 }, pt_w_systems, pt_a_systems },
-    { "gamedev", "Game developer", "You make games. Some of them are complete.", 0, false, { PG_game_install, PG_gameengine, PG_csharp, PG_c_cpp, PG_shader, PG_png }, { PS_repos, PS_commits, -1, -1 }, pt_w_gamedev, pt_a_gamedev },
-    { "mobiledev", "Mobile developer", "Apps for phones, and many build tools.", 0, false, { PG_mobile, PG_java, PG_js_ts, PG_config, PG_png, PG_build_meta }, { PS_repos, PS_commits, -1, -1 }, pt_w_mobiledev, pt_a_mobiledev },
-    { "datasci", "Data scientist", "Notebooks, CSV files and a plot for each question.", 0, false, { PG_notebook, PG_dataset, PG_python, PG_stats, PG_sql, PG_sheet }, { PS_repos, PS_commits, -1, -1 }, pt_w_datasci, pt_a_datasci },
-    { "mltinker", "ML tinkerer", "Checkpoints, GPUs and models that are larger than your games.", 0, false, { PG_model, PG_python, PG_notebook, PG_dataset, PG_config, PG_shell }, { PS_repos, PS_commits, -1, -1 }, pt_w_mltinker, pt_a_mltinker },
-    { "maintainer", "Open source maintainer", "You merge pull requests and write release notes.", 0, false, { PG_oss_meta, PG_build_meta, PG_markdown, PG_c_cpp, PG_python, PG_rust }, { PS_repos, PS_commits, PS_conv, -1 }, pt_w_maintainer, pt_a_maintainer },
-    { "devops", "DevOps engineer", "YAML is your programming language.", 0, false, { PG_infra, PG_config, PG_shell, PG_go, PG_python, PG_key }, { PS_repos, PS_commits, PS_conv, -1 }, pt_w_devops, pt_a_devops },
-    { "scriptkiddie", "Script kiddie", "You download tools that other persons wrote.", 0, true, { PG_game_install, PG_exe, PG_archive, PG_python, PG_shell, PG_text }, { PS_repos, PS_commits, PS_lazy, PS_night }, pt_w_scriptkiddie, pt_a_scriptkiddie },
-    { "hacker", "Hacker", "Captures, word lists and write-ups. You do security work.", 0, false, { PG_security, PG_python, PG_shell, PG_text, PG_c_cpp, PG_key }, { PS_repos, PS_commits, PS_night, -1 }, pt_w_hacker, pt_a_hacker },
-    { "sysadmin", "Sysadmin", "Scripts, logs and backups. You keep the machines alive.", 0, false, { PG_shell, PG_log, PG_config, PG_key, PG_backup, PG_diskimage }, { PS_repos, PS_commits, -1, -1 }, pt_w_sysadmin, pt_a_sysadmin },
-    { "hardware", "Hardware tinkerer", "Sketches for boards, and a soldering iron near the keyboard.", 0, false, { PG_electronics, PG_c_cpp, PG_print3d, PG_pdf, PG_python, PG_cad }, { PS_repos, PS_commits, -1, -1 }, pt_w_hardware, pt_a_hardware },
-    { "ricer", "Ricer", "Your desktop looks better than your code.", 0, false, { PG_dotfile, PG_config, PG_shell, PG_lua, PG_png, PG_photo }, { PS_repos, PS_commits, -1, -1 }, pt_w_ricer, pt_a_ricer },
-    { "homelabber", "Homelabber", "A server in the cupboard, and services for a family of four hundred.", 0, false, { PG_diskimage, PG_infra, PG_config, PG_shell, PG_backup, PG_key }, { PS_repos, PS_commits, -1, -1 }, pt_w_homelabber, pt_a_homelabber },
-    { "distrohopper", "Distro hopper", "A new Linux each month. Windows stays for the games.", 0, false, { PG_diskimage, PG_shell, PG_dotfile, PG_config, PG_torrent, PG_text }, { PS_repos, PS_commits, -1, -1 }, pt_w_distrohopper, pt_a_distrohopper },
+    { "programmer", "Programmer", "You write code, and you write it yourself.", 0, false, { PG_c_cpp, PG_python, PG_js_ts, PG_java, PG_csharp, PG_config }, { PS_projects, PS_codedays, -1, -1 }, pt_w_programmer, pt_a_programmer },
+    { "prototyper", "Prototyper", "A new app every week, and most of its code comes from a tool.", 0, false, { PG_ai_agent, PG_js_ts, PG_python, PG_web, PG_config, PG_markdown }, { PS_projects, PS_codedays, PS_ai, PS_conv }, pt_w_prototyper, pt_a_prototyper },
+    { "webdev", "Web developer", "Components, pages and one more JavaScript framework.", 0, false, { PG_js_ts, PG_web, PG_config, PG_lock, PG_dep_dir, PG_build_meta }, { PS_projects, PS_codedays, -1, -1 }, pt_w_webdev, pt_a_webdev },
+    { "systems", "Systems programmer", "Pointers, allocators and build files. You like the metal.", 0, false, { PG_c_cpp, PG_rust, PG_lowlevel, PG_binary, PG_build_meta, PG_shell }, { PS_projects, PS_codedays, -1, -1 }, pt_w_systems, pt_a_systems },
+    { "gamedev", "Game developer", "You make games. Some of them are complete.", 0, false, { PG_game_install, PG_gameengine, PG_csharp, PG_c_cpp, PG_shader, PG_png }, { PS_projects, PS_codedays, -1, -1 }, pt_w_gamedev, pt_a_gamedev },
+    { "mobiledev", "Mobile developer", "Apps for phones, and many build tools.", 0, false, { PG_mobile, PG_java, PG_js_ts, PG_config, PG_png, PG_build_meta }, { PS_projects, PS_codedays, -1, -1 }, pt_w_mobiledev, pt_a_mobiledev },
+    { "datasci", "Data scientist", "Notebooks, CSV files and a plot for each question.", 0, false, { PG_notebook, PG_dataset, PG_python, PG_stats, PG_sql, PG_sheet }, { PS_projects, PS_codedays, -1, -1 }, pt_w_datasci, pt_a_datasci },
+    { "mltinker", "ML tinkerer", "Checkpoints, GPUs and models that are larger than your games.", 0, false, { PG_model, PG_python, PG_notebook, PG_dataset, PG_config, PG_shell }, { PS_projects, PS_codedays, -1, -1 }, pt_w_mltinker, pt_a_mltinker },
+    { "maintainer", "Open source maintainer", "You merge pull requests and write release notes.", 0, false, { PG_oss_meta, PG_build_meta, PG_markdown, PG_c_cpp, PG_python, PG_rust }, { PS_projects, PS_codedays, PS_conv, -1 }, pt_w_maintainer, pt_a_maintainer },
+    { "devops", "DevOps engineer", "YAML is your programming language.", 0, false, { PG_infra, PG_config, PG_shell, PG_go, PG_python, PG_key }, { PS_projects, PS_codedays, PS_conv, -1 }, pt_w_devops, pt_a_devops },
+    { "scriptkiddie", "Script kiddie", "You download tools that other persons wrote.", 0, true, { PG_game_install, PG_exe, PG_archive, PG_python, PG_shell, PG_text }, { PS_projects, PS_codedays, PS_lazy, PS_night }, pt_w_scriptkiddie, pt_a_scriptkiddie },
+    { "hacker", "Hacker", "Captures, word lists and write-ups. You do security work.", 0, false, { PG_security, PG_python, PG_shell, PG_text, PG_c_cpp, PG_key }, { PS_projects, PS_codedays, PS_night, -1 }, pt_w_hacker, pt_a_hacker },
+    { "sysadmin", "Sysadmin", "Scripts, logs and backups. You keep the machines alive.", 0, false, { PG_shell, PG_log, PG_config, PG_key, PG_backup, PG_diskimage }, { PS_projects, PS_codedays, -1, -1 }, pt_w_sysadmin, pt_a_sysadmin },
+    { "hardware", "Hardware tinkerer", "Sketches for boards, and a soldering iron near the keyboard.", 0, false, { PG_electronics, PG_c_cpp, PG_print3d, PG_pdf, PG_python, PG_cad }, { PS_projects, PS_codedays, -1, -1 }, pt_w_hardware, pt_a_hardware },
+    { "ricer", "Ricer", "Your desktop looks better than your code.", 0, false, { PG_dotfile, PG_config, PG_shell, PG_lua, PG_png, PG_photo }, { PS_projects, PS_codedays, -1, -1 }, pt_w_ricer, pt_a_ricer },
+    { "homelabber", "Homelabber", "A server in the cupboard, and services for a family of four hundred.", 0, false, { PG_diskimage, PG_infra, PG_config, PG_shell, PG_backup, PG_key }, { PS_projects, PS_codedays, -1, -1 }, pt_w_homelabber, pt_a_homelabber },
+    { "distrohopper", "Distro hopper", "A new Linux each month. Windows stays for the games.", 0, false, { PG_diskimage, PG_shell, PG_dotfile, PG_config, PG_torrent, PG_text }, { PS_projects, PS_codedays, -1, -1 }, pt_w_distrohopper, pt_a_distrohopper },
     { "artist", "Artist", "Layers, brushes and a folder of references.", 1, false, { PG_artproj, PG_png, PG_photo, PG_memeimg, PG_pdf, PG_vector }, { -1, -1, -1, -1 }, pt_w_artist, pt_a_artist },
     { "designer", "Graphic designer", "Logos, mock-ups and 400 fonts.", 1, false, { PG_vector, PG_artproj, PG_font, PG_pdf, PG_png, PG_photo }, { -1, -1, -1, -1 }, pt_w_designer, pt_a_designer },
     { "artist3d", "3D artist", "Models, textures and renders that take all night.", 1, false, { PG_model3d, PG_png, PG_photo, PG_artproj, PG_video, PG_print3d }, { -1, -1, -1, -1 }, pt_w_artist3d, pt_a_artist3d },
@@ -653,8 +656,8 @@ static const PtTitle pt_titles[80] = {
     { "maker", "Maker", "The printer runs now. The models wait in the queue.", 1, false, { PG_print3d, PG_cad, PG_model3d, PG_photo, PG_electronics, PG_archive }, { -1, -1, -1, -1 }, pt_w_maker, pt_a_maker },
     { "cadengineer", "CAD engineer", "Assemblies, drawings and tolerances.", 1, false, { PG_cad, PG_pdf, PG_sheet, PG_model3d, PG_print3d, PG_worddoc }, { -1, -1, -1, -1 }, pt_w_cadengineer, pt_a_cadengineer },
     { "genartist", "Generative artist", "Thousands of generated pictures, and the models that made them.", 1, false, { PG_png, PG_model, PG_config, PG_memeimg, PG_photo, PG_text }, { -1, -1, -1, -1 }, pt_w_genartist, pt_a_genartist },
-    { "student", "Student", "Lectures, homework and a deadline at midnight.", 2, false, { PG_pdf, PG_slides, PG_worddoc, PG_sheet, PG_text, PG_anki }, { PS_repos, PS_commits, PS_lazy, PS_night }, pt_w_student, pt_a_student },
-    { "researcher", "Researcher", "Papers to read, papers to write and reviewer 2.", 2, false, { PG_pdf, PG_latex, PG_dataset, PG_stats, PG_slides, PG_worddoc }, { PS_repos, PS_commits, -1, -1 }, pt_w_researcher, pt_a_researcher },
+    { "student", "Student", "Lectures, homework and a deadline at midnight.", 2, false, { PG_pdf, PG_slides, PG_worddoc, PG_sheet, PG_text, PG_anki }, { PS_projects, PS_codedays, PS_lazy, PS_night }, pt_w_student, pt_a_student },
+    { "researcher", "Researcher", "Papers to read, papers to write and reviewer 2.", 2, false, { PG_pdf, PG_latex, PG_dataset, PG_stats, PG_slides, PG_worddoc }, { PS_projects, PS_codedays, -1, -1 }, pt_w_researcher, pt_a_researcher },
     { "teacher", "Teacher", "Lesson plans, worksheets and a grade book.", 2, false, { PG_slides, PG_worddoc, PG_pdf, PG_sheet, PG_photo, PG_video }, { -1, -1, -1, -1 }, pt_w_teacher, pt_a_teacher },
     { "office", "Office worker", "Reports, decks and minutes of the meeting.", 2, false, { PG_worddoc, PG_sheet, PG_slides, PG_pdf, PG_email, PG_shortcut }, { -1, -1, -1, -1 }, pt_w_office, pt_a_office },
     { "accountant", "Accountant", "Invoices, ledgers and tax years.", 2, false, { PG_sheet, PG_pdf, PG_finance, PG_worddoc, PG_dataset, PG_email }, { -1, -1, -1, -1 }, pt_w_accountant, pt_a_accountant },

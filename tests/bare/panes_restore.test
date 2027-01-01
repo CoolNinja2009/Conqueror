@@ -1,0 +1,20 @@
+# The panes, their tabs and their sizes come back after a restart.
+# then: parts/panes_restored.test
+# The first start has no folder argument, so this window saves its session.
+key ctrl+backslash
+expect #pane[1]
+double-click row "Alpha" in #pane[1]
+expect tab "Alpha" in #pane[1]
+key ctrl+t
+expect tab "Alpha" count 2
+click #side_home
+expect tab "Home" in #pane[1]
+key alt+shift+down
+expect #pane[2]
+double-click slider "Width of the pane on the left"
+drag slider "Width of the pane on the left" by -100 0
+expect slider "Width of the pane on the left" value "40"
+key alt+2
+wait 3
+close
+expect exit

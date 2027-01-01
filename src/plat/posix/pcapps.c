@@ -10,3 +10,4 @@ PlatProc *plat_pc_uninstall(const PcApp *a, void *owner, uint32_t *err) { (void)
 PcStart *plat_pc_starts(int *n) { *n = 0; return NULL; }
 uint32_t plat_pc_start_set(const PcStart *s, bool on) { (void)s; (void)on; return PLAT_ERR_NOT_SUPPORTED; }
 PcDisk *plat_pc_disks(int *n) { *n = 0; return NULL; }
+void plat_pc_app_uses(void (*each)(void *user, const char *name, int64_t when), void *user) { (void)each; (void)user; }

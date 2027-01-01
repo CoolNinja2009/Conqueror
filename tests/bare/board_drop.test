@@ -1,0 +1,19 @@
+# args: --picker multi --dir {files}
+# A drag to the board chooses the file and leaves it in its folder. The last choice counts.
+drag cell "notes.txt" to #pick_board
+expect #pick_name value "notes.txt"
+expect row "notes.txt"
+drag cell "second.txt" to #pick_board
+expect #pick_name value "2 files"
+click button "Remove from the board"
+expect button "2 files" gone
+drag cell "notes.txt" to #pick_board
+expect button "Remove from the board"
+click cell "second.txt"
+expect button "Remove from the board" gone
+expect #pick_name value "second.txt"
+drag cell "Alpha" to #pick_board
+expect row "inside.txt"
+drag cell "inside.txt" to #pick_board
+click #pick_ok
+expect exit

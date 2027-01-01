@@ -162,6 +162,8 @@ a frame.
 - `CONQUEROR_PROFILE_PANEL=none` never shows the profile panel of the first start. `=show` shows it at each plain start. Without it, the
   panel shows once with a new state folder. A run with `BARE_CAPTURE`, `BARE_RECORD` or `BARE_EVENTS` does not show it, unless
   the value is `show`. The network sheet waits until the panel has an answer. `CONQUEROR_NET_SHEET=none` turns that sheet off.
+- `CONQUEROR_HOLD_TAB=1` is for hidden tests. The drag of a tab goes on after the release, until Enter. So a script can take a picture
+  of the drop place. `key ctrl+enter` drops a copy, and `key escape` stops the drag.
 - `CONQUEROR_APPEARANCE` selects the appearance of one run: `liquid` or `normal`, with `dark` or `light`.
 
 ## Logs for diagnosis

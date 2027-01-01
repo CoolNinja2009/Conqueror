@@ -1,0 +1,7 @@
+# args: --picker save --dir {files}
+# The name has the keyboard. The first Esc closes only the right-click menu, and the name has the keyboard again.
+right-click cell "Alpha"
+expect menu-item "Cut"
+key escape
+expect menu-item "Cut" gone
+expect #pick_name

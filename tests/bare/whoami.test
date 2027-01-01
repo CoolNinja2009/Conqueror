@@ -1,0 +1,9 @@
+# The sheet of "What you are" before a scan.
+key shortcut+l
+key shortcut+a
+type ":whoami"
+key enter
+expect text "What you are"
+expect button "Start the scan" enabled
+click #persona_close
+expect button "Start the scan" absent

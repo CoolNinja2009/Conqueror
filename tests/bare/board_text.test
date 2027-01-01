@@ -1,0 +1,13 @@
+# args: --picker open --dir {files}
+# The board takes a path that was copied as text, and says when the clipboard has no file.
+click #pick_board
+expect text "The clipboard has no file. Copy a file, then paste."
+right-click cell "notes.txt"
+click menu-item "Copy as path"
+double-click row "Alpha"
+expect row "inside.txt"
+key ctrl+v
+expect #pick_name value "notes.txt"
+expect button "notes.txt"
+key enter
+expect exit

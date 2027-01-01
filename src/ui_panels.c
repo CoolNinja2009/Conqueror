@@ -192,7 +192,7 @@ void ui_summary(Tab *t, char *out, int cap) {
             k += snprintf(out + k, (size_t)(cap - k), t->progress.index_incomplete ? "  \xC2\xB7  from the index, still indexing"
                                                                                   : "  \xC2\xB7  from the index");
         /* in split view, the focused pane says so while it has nothing else to report */
-        if (app.split && t == active_tab() && !searching && !t->sel.count && k < cap)
+        if (app_is_split() && t == active_tab() && !searching && !t->sel.count && k < cap)
             k += snprintf(out + k, (size_t)(cap - k),
                           "  \xC2\xB7  Commands act on the focused pane (F6 switches)");
         if (tab_search_pending(t) && k < cap) {
@@ -413,54 +413,14 @@ static void dock(Tab *t, BareRect panel) {
 /* ---- the main panel --------------------------------------------------------------------------------- */
 
 
-/* One pane's content: the folder, or Home and This PC (the second pane shows Home as cards too, since Home's own
- * page exists once). */
-static void pane_content(Tab *t, int pane) {
+/* One pane's content: the folder, the Tree, or Home and This PC (only one pane shows Liquid's own Home page, since that
+ * page exists once; the others show Home as cards too). */
+void ui_pane_content(Tab *t, bool home) {
+    if (ui_tools_map_on(t)) { ui_tools_map_body(); return; }
     if (t->arc && tab_lists(t)) ui_arc_bar(t);
     if (tab_lists(t)) ui_folder(t);
-    else if (t->kind == LOC_HOME && L.liquid && pane == 0) ui_home(t);
+    else if (t->kind == LOC_HOME && L.liquid && home) ui_home(t);
     else ui_places(t);
-}
-
-/* Split view: the pane's name over it, marked when it has focus; the second one can be closed. */
-static void pane_title(Tab *t, int pane) {
-    bool focus = app.pane == pane;
-    bare_row(.id = BARE_IDI("pane_title", (uint32_t)pane), .width = BARE_GROW, .height = 30, .pad = { 0, 6, 0, 12 },
-             .gap = 8, .align = BARE_CENTER) {
-        ui_icon(t->kind == LOC_DIR ? IC_FOLDER : t->kind == LOC_HOME ? IC_HOME : IC_PC, 13, focus ? L.accent : L.faint);
-        bare_text(t->title, .font = app.font, .size = L.font - 0.5f, .nowrap = true, .ellipsis = true,
-                  .weight = focus ? BARE_SEMIBOLD : BARE_REGULAR, .color = focus ? L.text : L.muted,
-                  .shadow = L.text_shadow);
-        bare_box(.width = BARE_GROW);
-        if (pane == 1 && ui_icon_button(BARE_ID("pane_close"), IC_CLOSE, true, "Close the second pane (Ctrl+W)").clicked)
-            app_split(false);       /* it closes before the next frame, so this frame can still draw it */
-    }
-    bare_box(.width = BARE_GROW, .height = focus ? 2.0f : 1.0f, .color = focus ? L.accent : L.hairline);
-}
-
-static void panes(void) {
-    Tab *left = app.tabs[app.active], *right = app.pane2;
-    /* A press anywhere in a pane focuses it, the rows and buttons inside included, so the column's own pressed
-     * state isn't enough: a button going down while the mouse is over the pane counts too. */
-    bool went = ui_mouse_went_down();
-    float share = ui_edge_w(UI_EDGE_SPLIT);   /* the user drags the edge between the panes (ui_edges.c) */
-    bare_row(.width = BARE_GROW, .height = BARE_GROW, .gap = L.liquid ? 8.0f : 0) {
-        ui_edge_panel(UI_EDGE_SPLIT, bare_this().rect, L.liquid ? 8.0f : 1.0f);
-        for (int p = 0; p < 2; p++) {
-            Tab *t = p ? right : left;
-            ui_pane = (uint32_t)p;
-            bare_column(.id = BARE_IDI("pane", (uint32_t)p), .width = BARE_GROW, .grow = p ? 1 - share : share,
-                        .height = BARE_GROW, .clip = true,
-                        .radius = L.liquid ? L.r_card : 0) {
-                BareState st = bare_this();
-                if ((st.pressed || (went && st.hovered)) && app.pane != p) ui_focus_pane(p);
-                pane_title(t, p);
-                pane_content(t, p);
-            }
-            if (p == 0 && !L.liquid) bare_box(.width = 1, .height = BARE_GROW, .color = L.hairline);
-        }
-        ui_pane = 0;
-    }
 }
 
 /* The row above the list: the Git timeline in a repository, else the storage graph (the drop-down of the row chooses). */
@@ -468,20 +428,30 @@ static void history_strip(Tab *t) {
     if (!ui_timeline_strip(t)) ui_storage_strip(t);
 }
 
-/* The folder with its header, or the Tree. */
+/* An empty mark above the content: cuts r so that it begins there. */
+static void content_top(BareRect *r) {
+    float y = bare_box(.id = BARE_ID("content_top"), .width = BARE_GROW, .height = BARE_ZERO, .passthrough = true).rect.y;
+    if (y > r->y && y < r->y + r->h) { r->h -= y - r->y; r->y = y; }
+}
+
+/* The folder with its header, the Tree, or the panes. */
 static void folder_panel(Tab *t) {
     if (!t) return;
-    bool in_tree = ui_tools_map_shown();
-    bool split = app.split && app.pane2 && !in_tree;
+    bool split = app_is_split(), in_tree = ui_tools_map_shown() && !split;
+    BareRect area = { 0 };              /* the content of the one pane: a tab that the user drags can make a pane there */
     if (!L.liquid) {
         ui_list_top = 0;   /* Liquid could set it before a change of the appearance */
         bare_column(.id = BARE_ID("main"), .width = BARE_GROW, .height = BARE_GROW, .color = L.panel,
                     .a11y = in_tree ? (BareA11y){ .role = BARE_ROLE_PANE, .label = "Disk map" } : (BareA11y){ 0 }) {
+            area = bare_this().rect;
             history_strip(t);
-            if (in_tree) ui_tools_map_body();
-            else if (split) panes();
-            else if (tab_lists(t)) { if (t->arc) ui_arc_bar(t); ui_folder(t); }
-            else ui_places(t);
+            if (split) ui_panes_draw();
+            else {
+                content_top(&area);
+                ui_pane_content(t, true);
+                area.h -= ui_term_height() + (in_tree ? 0 : 26);
+                ui_panes_area(area);
+            }
             ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
             if (!in_tree) status_line(t);
         }
@@ -503,9 +473,15 @@ static void folder_panel(Tab *t) {
             ui_header();
             history_strip(t);
         }
-        if (in_tree) ui_tools_map_body();
-        else if (split) panes();
-        else pane_content(t, 0);
+        if (split) ui_panes_draw();
+        else {
+            area = panel;
+            content_top(&area);
+            area.y += top;
+            area.h -= top + ui_term_height() + (L.part[TP_STATUS] == 1 && !in_tree ? 26 : 0);
+            ui_pane_content(t, true);
+            ui_panes_area(area);
+        }
         ui_term_pane();   /* the terminal, when it is open (ui_term.c) */
         if (over) {
             bare_column(.id = BARE_ID("header_strip"), .position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = BARE_GROW,
@@ -531,9 +507,12 @@ static void (*full_view(void))(void) {
     if (ui_coder_shown()) return ui_coder_workspace;         /* the Editor tab */
     if (ui_vedit_shown()) return ui_vedit_workspace;         /* the Video editor tab */
     if (ui_download_shown()) return ui_download_workspace;   /* the Downloads tab */
+    if (ui_tabdock_shows_panes()) return NULL;
     if (ui_tools_shown() && !ui_tools_map_shown()) return ui_tools_view;   /* a tool of the tab (Clean, compare, duplicates) */
     return NULL;
 }
+
+bool ui_full_view_shown(void) { return full_view() != NULL; }
 
 void ui_main(void) {
     Tab *t = active_tab();
@@ -984,7 +963,7 @@ static void menu(Menu which, float width) {
             if (menu_item(BARE_ID("view_side"), "Sidebar", app.sidebar, open)) ui_cmd(UC_SHOW_SIDEBAR, t);
             if (menu_item(BARE_ID("view_prev"), "Preview pane", app.preview, open)) ui_cmd(UC_SHOW_PREVIEW, t);
             if (menu_item(BARE_ID("view_details_pane"), "Details pane", app.details && !app.preview, open)) ui_cmd(UC_SHOW_DETAILS, t);
-            if (menu_item(BARE_ID("view_split"), "Split view", app.split, open)) { ui_cmd(UC_SPLIT, t); app.menu = MENU_NONE; }
+            if (menu_item(BARE_ID("view_split"), "Split view", app_is_split(), open)) { ui_cmd(UC_SPLIT, t); app.menu = MENU_NONE; }
             if (tab_lists(t) && menu_item(BARE_ID("view_unfinished"), "Continue watching", t->continue_watching, open)) {
                 ui_cmd(UC_SHOW_UNFINISHED, t);
                 app.menu = MENU_NONE;

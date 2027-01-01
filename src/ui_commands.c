@@ -164,8 +164,20 @@ static const CmdDef table[] = {
       CHG | SEL | CMD_IN_RULES, { FOLDER_OPT("destination"), PATHS("items") }, 2 },
     { UC_PANE_COPY, "pane", "copy", "Copy to the other pane", "Copies the selection into the folder of the other pane.", "", IC_COPY, CHG, { { 0 } }, 0 },
     { UC_PANE_MOVE, "pane", "move", "Move to the other pane", "Moves the selection into the folder of the other pane.", "", IC_CUT, CHG, { { 0 } }, 0 },
-    { UC_PANE_OTHER, "pane", "other", "Switch to the other pane", "Moves the focus to the other pane of split view.", "F6", IC_SIDEBAR, 0, { { 0 } }, 0 },
-    { UC_SPLIT, "split", NULL, "Split view: open or close the second pane", "Opens or closes the second pane.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_PANE_OTHER, "pane", "other", "Switch to the other pane", "Moves the focus to the pane that had it before.", "", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_PANE_NEXT, "pane", "next", "Switch to the next pane", "Moves the focus to the next pane. Alt+1 to Alt+4 go to a pane.", "F6", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_PANE_CLOSE, "pane", "close", "Close the pane", "Closes the pane and its tabs. Ctrl+Shift+T opens the tabs again.", "Ctrl+Shift+W", IC_CLOSE, 0,
+      { { 0 } }, 0 },
+    { UC_PANE_TAB, "pane", "tab", "Move the tab to the other pane", "Moves the tab to the other pane. With one pane, it makes a new pane.", "", IC_SIDEBAR, 0,
+      { { 0 } }, 0 },
+    { UC_SPLIT, "split", NULL, "Split view: open or close the other panes",
+      "Opens a second pane at the right. With two or more panes, it puts all tabs into the pane with the focus.", "Ctrl+\\", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SPLIT_RIGHT, "split", "right", "New pane on the right", "Opens a pane at the right of this one, with a copy of the tab.", "Alt+Shift+Right", IC_SIDEBAR, 0,
+      { { 0 } }, 0 },
+    { UC_SPLIT_LEFT, "split", "left", "New pane on the left", "Opens a pane at the left of this one, with a copy of the tab.", "Alt+Shift+Left", IC_SIDEBAR, 0,
+      { { 0 } }, 0 },
+    { UC_SPLIT_DOWN, "split", "down", "New pane below", "Opens a pane below this one, with a copy of the tab.", "Alt+Shift+Down", IC_SIDEBAR, 0, { { 0 } }, 0 },
+    { UC_SPLIT_UP, "split", "up", "New pane above", "Opens a pane above this one, with a copy of the tab.", "Alt+Shift+Up", IC_SIDEBAR, 0, { { 0 } }, 0 },
     { UC_SELECT_ALL, "select", "all", "Select all", "Selects every item.", "Ctrl+A", IC_CHECK, 0, { { 0 } }, 0 },
     { UC_SELECT_NONE, "select", "none", "Select none", "Clears the selection.", "", IC_CHECK, 0, { { 0 } }, 0 },
     { UC_COPY_PATH, "path", "copy", "Copy as path", "Copies the paths of the selection, or of this folder, as text.", "Ctrl+Shift+C", IC_LINK, SEL,
@@ -624,7 +636,7 @@ static const CmdDef table[] = {
     /* the tools of a tab (ui_tools.c) */
     { UC_COMPARE, "compare", NULL, "Compare folders",
       "Compares two folders and shows what a sync would copy and delete. With one folder, compares it with the folder "
-      "of the tab. With no folder, compares the two panes of split view.", "", IC_VIEW, 0,
+      "of the tab. With no folder, compares this pane with the other pane.", "", IC_VIEW, 0,
       { FOLDER_OPT("folder"), FOLDER_OPT("other") }, 2 },
     { UC_DUPLICATES, "duplicates", NULL, "Find duplicate files",
       "Finds files with the same content in a folder and its subfolders. Without a folder, uses the folder "
@@ -1183,7 +1195,26 @@ static bool looks(int id) {
     }
 }
 
-bool ui_cmd_here(int id) {
+/* A file dialog has one folder and no place for a view, a tab or a job of the main window. */
+static bool not_in_dialog(int id) {
+    static const char *const groups[] = {
+        "backlatest", "clean", "coder", "commitcopy", "compare", "connect", "diskmap", "disks", "download", "duplicates", "edit", "games",
+        "library", "net", "pane", "plugin", "portable", "profile", "recycle", "repos", "rules", "seeds", "send", "shrink", "split",
+        "storage", "tab", "term", "timeline", "tree", "update", "whoami", "workspace",
+    };
+    if (!picker_active()) return false;
+    if (id == UC_VIEW_TREE || id >= UC_PLUGIN_BASE) return true;
+    for (size_t i = 0; i < countof(table); i++) {
+        if (table[i].id != id) continue;
+        if (!table[i].name) return false;
+        if (!strncmp(table[i].name, "git", 3)) return true;
+        for (size_t k = 0; k < countof(groups); k++) if (!strcmp(table[i].name, groups[k])) return true;
+        return false;
+    }
+    return false;
+}
+
+static bool on_this_system(int id) {
     if (disks_look_only() && !looks(id)) return false;
 #ifdef _WIN32
     return true;
@@ -1193,6 +1224,8 @@ bool ui_cmd_here(int id) {
            id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
 }
+
+bool ui_cmd_here(int id) { return on_this_system(id) && !not_in_dialog(id); }
 
 void ui_commands_warm_icons(void) {
     static const float sizes[] = { 12, 14, 16 };
@@ -1209,7 +1242,7 @@ void ui_commands_init(void) {
 #endif
     static CmdDef here[countof(table)];
     int n = 0;
-    for (size_t i = 0; i < countof(table); i++) if (ui_cmd_here(table[i].id)) here[n++] = table[i];
+    for (size_t i = 0; i < countof(table); i++) if (on_this_system(table[i].id)) here[n++] = table[i];
     cmd_register(here, n);
 }
 
@@ -1353,7 +1386,6 @@ static bool open_folder_first(Tab *t) {
 static void set_hidden(bool on) {
     app.show_hidden = on;
     for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
-    if (app.pane2) tab_reload(app.pane2, true);
 }
 
 static void sort_by(Tab *t, FsSort s, bool desc_default, const char *const *argv, int argc) {
@@ -1543,6 +1575,7 @@ static bool takes_hidden_selection(int id, const Tab *t, int argc) {
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
     if (!t) return false;
     if (disks_look_only() && !looks(id)) { app_toast(DISKS_LOOK_TEXT); return false; }
+    if (not_in_dialog(id)) { app_toast("Open Conqueror to use this. It isn't available in a file dialog."); return false; }
     if (U.on && unattended_refuses(id, argv, argc, paths, n)) {
         app_toast("This command can't run in a rule.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "This command can't run in a rule.");
@@ -1592,7 +1625,6 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
         if (ui_coder_shown()) return ui_cmd(UC_CODER_CLOSE, t);
         if (ui_vedit_shown()) return ui_cmd(UC_EDIT_CLOSE, t);
         if (ui_download_shown()) ui_download_close_tab();
-        else if (app.split && app.pane == 1) app_split(false);
         else app_close_tab(app.active);
         break;
     case UC_TAB_WINDOW: app_move_tab_to_window(); break;
@@ -1930,11 +1962,15 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
             ok = here;
             if (ok) wcscpy(a, t->path);
         } else {
-            Tab *o = app.split ? app_other_pane() : NULL;
+            Tab *o = app_other_pane();
             ok = here && o && o->kind == LOC_DIR && o->path && wcslen(o->path) < ADDR_MAX;
-            if (ok) {   /* the left pane is the left side */
-                wcscpy(a, app.pane == 0 ? t->path : o->path);
-                wcscpy(b, app.pane == 0 ? o->path : t->path);
+            if (ok) {   /* the first pane in reading order is the left side */
+                int list[PANES_MAX];
+                panes_list(&app.panes, list);
+                bool first = true;
+                for (int i = 0; list[i] != app.pane; i++) if (list[i] == o->pane) { first = false; break; }
+                wcscpy(a, first ? t->path : o->path);
+                wcscpy(b, first ? o->path : t->path);
             } else {
                 app_toast("Enter a folder to compare with, as in :compare FOLDER, or open split view.");
                 break;
@@ -2238,10 +2274,19 @@ bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t
     case UC_PANE_COPY: ui_xfer_to_pane(false); break;
     case UC_PANE_MOVE: ui_xfer_to_pane(true); break;
     case UC_PANE_OTHER:
-        if (app.split) app.pane = !app.pane;
+    case UC_PANE_NEXT: {
+        Tab *o = app_other_pane();
+        if (o) { app.nav_side = false; ui_focus_pane(id == UC_PANE_OTHER ? o->pane : panes_next(&app.panes, app.pane, 1)); }
         else { app_toast("Open split view first"); ok = false; }
         break;
-    case UC_SPLIT: app_split(!app.split); break;
+    }
+    case UC_PANE_CLOSE: app_pane_close(app.pane); break;
+    case UC_PANE_TAB: app_pane_to_other(); break;
+    case UC_SPLIT: app_split(!app_is_split()); break;
+    case UC_SPLIT_RIGHT: ok = app_pane_split(PANE_RIGHT); break;
+    case UC_SPLIT_LEFT: ok = app_pane_split(PANE_LEFT); break;
+    case UC_SPLIT_DOWN: ok = app_pane_split(PANE_BOTTOM); break;
+    case UC_SPLIT_UP: ok = app_pane_split(PANE_TOP); break;
     case UC_SELECT_ALL:
         if (!ui_safety_run(id, t, NULL, 0, NULL)) tab_select_all(t);
         break;
@@ -2778,8 +2823,7 @@ bool ui_cmd_new_tab(int id, bool front) {
     for (int i = 0; i < app.tab_count; i++) {
         if (!has_tool(id, app.tabs[i])) continue;
         app_end_edit();
-        app.active = i;
-        app.pane = 0;
+        app_activate(i);
         app_show_files();
         app_toast("%s is already open in this tab", cmd_by_id(id)->label);
         return true;

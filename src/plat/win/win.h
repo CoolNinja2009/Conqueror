@@ -25,6 +25,20 @@ PlatEvent *win_event(HANDLE h);
 /* Frees the object but keeps the handle open (when the handle goes to another owner). */
 HANDLE     win_file_release(PlatFile *f);
 
+/* The main window of this thread, or NULL before it shows. The window of a file dialog belongs to a window of the app that asked
+ * (plat_window_own), so an owner in a different thread is allowed. A window that this thread owns is a menu or a popup. */
+static inline BOOL CALLBACK win_main_one(HWND w, LPARAM out) {
+    HWND owner = GetWindow(w, GW_OWNER);
+    if (!IsWindowVisible(w) || (owner && GetWindowThreadProcessId(owner, NULL) == GetCurrentThreadId())) return TRUE;
+    *(HWND *)out = w;
+    return FALSE;
+}
+static inline HWND win_main_window(void) {
+    HWND w = NULL;
+    EnumThreadWindows(GetCurrentThreadId(), win_main_one, (LPARAM)&w);
+    return w;
+}
+
 /* A file time as one number, and back. */
 static inline uint64_t win_ft(FILETIME ft) { return ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime; }
 static inline FILETIME win_to_ft(uint64_t t) { FILETIME f = { (DWORD)t, (DWORD)(t >> 32) }; return f; }

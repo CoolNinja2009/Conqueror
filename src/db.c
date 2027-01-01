@@ -357,6 +357,19 @@ static const Migration migrations[] = {
       "  result TEXT    NOT NULL DEFAULT '',"
       "  detail TEXT    NOT NULL DEFAULT ''"
       ");" },
+    { 21, "panes",
+      /* The panes of the file area (panes.c). pane: the number of the pane of a tab. session_tabs.active is 1 for the tab on the
+       * screen of a pane, and 2 for that of the pane with the focus. session_layout has one row: the layout as text. In a workspace,
+       * panes is the layout ('': one pane) and is_open the tab on the screen of its pane. An older workspace has split = 1 and the
+       * second pane at position -1. */
+      "ALTER TABLE session_tabs ADD COLUMN pane INTEGER NOT NULL DEFAULT 0;"
+      "CREATE TABLE session_layout ("
+      "  id    INTEGER PRIMARY KEY CHECK (id = 1),"
+      "  panes TEXT    NOT NULL"
+      ");"
+      "ALTER TABLE workspaces ADD COLUMN panes TEXT NOT NULL DEFAULT '';"
+      "ALTER TABLE workspace_tabs ADD COLUMN pane INTEGER NOT NULL DEFAULT 0;"
+      "ALTER TABLE workspace_tabs ADD COLUMN is_open INTEGER NOT NULL DEFAULT 0;" },
 };
 
 

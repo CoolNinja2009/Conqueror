@@ -1,0 +1,27 @@
+# A tab with a tool (Clean) hides the panes when its pane has the focus. Its drag shows the panes again, so it can go to one.
+key ctrl+backslash
+expect #pane[1]
+key ctrl+l
+key ctrl+a
+type ":clean"
+key enter
+expect #pane[0] gone
+# from the title bar into the left pane
+drag #tab[2] by 60 400
+expect #pane[1] gone
+expect tab "Clean" selected
+# the folder filter of the third and fourth pane is a field: Delete stays in it
+key ctrl+w
+expect tab "files"
+key alt+shift+down
+key alt+shift+right
+key alt+shift+down
+expect #pane[3]
+key ctrl+a
+key ctrl+i
+type "xnote"
+key home
+key delete
+wait 1
+expect row "notes.txt" count 4
+expect row "second.txt" count 3

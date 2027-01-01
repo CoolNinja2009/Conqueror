@@ -259,6 +259,7 @@ add_library(splorer_core STATIC
     src/sidebar.c
     src/setfind.c
     src/viewrule.c
+    src/panes.c
     src/posters.c
     src/pics.c
     src/player.c
@@ -333,6 +334,7 @@ set(conqueror_ui_sources
     src/picker.c
     src/pickpipe.c
     src/ui_picker.c
+    src/ui_pickboard.c
     src/look.c
     src/textfonts.c
     src/shell.c
@@ -355,6 +357,7 @@ set(conqueror_ui_sources
     src/ui_dnd.c
     src/ui_edges.c
     src/ui_tabdock.c
+    src/ui_panes.c
     src/ui_nav.c
     src/ui_rename.c
     src/ui_arc.c
@@ -745,7 +748,7 @@ endif()
 # Headless tests (no window, no GPU): address bar rules, directory loading and search,
 # run against disposable fixtures under %TEMP%.
 enable_testing()
-foreach(name nameindex instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player mpvlib_place openwith plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edlsp edconfig edmd edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run winclean pcapps nexus_art cardfacts facts pics pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar setfind viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat dlopts update)
+foreach(name nameindex instant seed_sys addr cliargs fs names search roots ops transfer rename arcpath arctools arc dirsize storehist storescan sizes treecache db goz watch media player mpvlib_place openwith plat commands rules script edlibs edfile edsearch edsyntax eddiff edmarks edrecover edwords edlsp edconfig edmd edfixture edwatch edbig compare tags fm quick hashes term git gitlog gitedit recover workspace plugins portable theme side_tree clean cleanmap clean_run winclean pcapps nexus_art cardfacts facts pics pickmsg dialogs persona repos cols photo jpeghead libname library games games_online profiles sidebar setfind viewrule disks disks_job disks_queue disks_doc disks_read disks_hist disks_release explorerkeep copy_jobs disk_images disk_write disk_found pc_start compress wipe disk_tasks disk_trial netboot shutjobs image_remote clone_trial disk_pools disk_newpc xferstat dlopts update panes)
     add_executable(test_${name} tests/test_${name}.c)
     target_compile_options(test_${name} PRIVATE ${SPLORER_WARNINGS})
     target_link_libraries(test_${name} PRIVATE splorer_core)
@@ -798,6 +801,11 @@ if(WIN32)
     target_include_directories(test_session_end PRIVATE src/plat)
     target_link_libraries(test_session_end PRIVATE comctl32 user32 advapi32)
     add_test(NAME session_end COMMAND test_session_end)
+    # The own window of a file dialog, which belongs to a window of the app that asked (src/plat/win/win.h).
+    add_executable(test_main_window tests/test_main_window.c)
+    target_compile_options(test_main_window PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_main_window PRIVATE splorer_core ole32 user32)
+    add_test(NAME main_window COMMAND test_main_window)
 endif()
 # The elevated side of the disk manager. tests/disks_engine_stub.c is a program in the place of partmove.exe and ssdclone.exe.
 if(WIN32)

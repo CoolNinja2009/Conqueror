@@ -1,0 +1,16 @@
+# args: --picker save --dir {files}
+# The dialog offers nothing that needs the main window: no tabs, no views, no servers. A Tree view is not possible either.
+right-click cell "Alpha"
+expect menu-item "Cut"
+expect menu-item "Open in new tab" absent
+expect menu-item "Storage graph" absent
+expect menu-item "Find space to clean here" absent
+expect menu-item "Copy with a check…" absent
+key escape
+expect menu-item "Cut" gone
+right-click #files[4097]
+expect menu-item "New folder"
+expect #cx_view[20] absent
+key escape
+expect list-item "Recycle Bin" absent
+expect button "Connect to a server" absent

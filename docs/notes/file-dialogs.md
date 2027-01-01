@@ -3,6 +3,8 @@
 Design: `docs/plans/m18-file-dialogs.md`. Protocol: `docs/notes/dialog-protocol.md`. Test: `tools/test_dialogs.ps1`
 (real apps, the real registration, the real picker), `tools/test_dialogs_browser.py` (the same with a browser),
 `tools/test_dialog_catch.py` (the dialogs that the helper catches) and `tests/test_dialogs.c` (the DLL with a test picker).
+`tools/test_dialog_owned.py <Conqueror.exe>` is the app that asks, with its own window, on a hidden desktop. Use it after a change of
+the window or of drag and drop: `--picker` without a pipe has no owner window, and did not show the faults of a real dialog.
 
 ## Two ways, one setting
 
@@ -76,6 +78,16 @@ The helper sees only the window. So these parts are different from the DLL:
 | `DONTADDTORECENT`, `FORCESHOWHIDDEN`, `FORCEPREVIEWPANEON`, `OKBUTTONNEEDSINTERACTION` | Yes |
 | `HIDEMRUPLACES`, `HIDEPINNEDPLACES`, `DEFAULTNOMINIMODE`, `NOTESTFILECREATE`, `SUPPORTSTREAMABLEITEMS` | No effect |
 | `NOCHANGEDIR` | The picker never changes the current folder of the app |
+
+## What the dialog does, and what it leaves to the main window
+
+- The window of the dialog belongs to the window of the app. Find it with `win_main_window()` (`src/plat/win/win.h`), never with a
+  check for a window without an owner. `tests/test_main_window.c` tests it.
+- New folder, rename, delete, copy, paste, Quick ZIP, undo and drag work in the list. The name field follows a rename.
+- A copy, a delete or an archive job goes on after the dialog closes. The process ends after the job. A job that needs an answer stops.
+- There is one folder and no tab strip. "Open in new tab" and the tools of the main window are not in the menus, and their commands
+  give a message (`not_in_dialog` in `ui_commands.c`, `dialog_row` in `ui_context.c`).
+- Tree view, the Recycle Bin and the Network group are not there. A folder with a saved Tree view shows Details, and keeps its saved view.
 
 ## Decisions (2026-12-22)
 

@@ -9,7 +9,7 @@ Output:
   src/persona_weights.h    the weights as 8-bit integers with one scale for each layer
   tests/persona_vectors.h  a small number of raw profiles with the expected result, for tests/test_persona.c
 
-The network is a small MLP: inputs -> 128 -> 64 -> two values for each title, with ReLU. The first value is the
+The network is a small MLP: inputs -> 192 -> 96 -> two values for each title, with ReLU. The first value is the
 share of the title (softmax, the loss is the cross entropy against the weights of the titles in the mix). The
 second value tells if the title applies to the person at all (sigmoid): a second hobby has a small share but applies.
 """
@@ -98,19 +98,19 @@ def write_vectors(layers, path):
         rows.append((tid, p, probs))
     out = ["/* persona_vectors.h: raw profiles and the expected result. tools/persona/train.py wrote this file. */", "",
            "typedef struct PVPair { short i; double v; } PVPair;",
-           "typedef struct PVCase { const char *title; float share; const PVPair *gc, *gb, *nw, *cw, *ap, *sc; } PVCase;", ""]
+           "typedef struct PVCase { const char *title; float share; const PVPair *gc, *gb, *nw, *cw, *ap, *sc, *ed, *od; } PVCase;", ""]
 
     def pairs(name, arr):
         items = ", ".join(f"{{ {i}, {float(arr[i])!r} }}" for i in np.flatnonzero(arr))
         out.append(f"static const PVPair {name}[] = {{ {items}{', ' if items else ''}{{ -1, 0 }} }};")
 
     for n, (tid, p, probs) in enumerate(rows):
-        for key in ("gc", "gb", "nw", "cw", "ap", "sc"):
+        for key in ("gc", "gb", "nw", "cw", "ap", "sc", "ed", "od"):
             pairs(f"pv{n}_{key}", p[key])
     out.append("")
     out.append("static const PVCase pv_cases[] = {")
     for n, (tid, p, probs) in enumerate(rows):
-        out.append(f"    {{ \"{tid}\", {float(probs.max()):.5f}f, pv{n}_gc, pv{n}_gb, pv{n}_nw, pv{n}_cw, pv{n}_ap, pv{n}_sc }},")
+        out.append(f"    {{ \"{tid}\", {float(probs.max()):.5f}f, pv{n}_gc, pv{n}_gb, pv{n}_nw, pv{n}_cw, pv{n}_ap, pv{n}_sc, pv{n}_ed, pv{n}_od }},")
     out.append("};")
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(out) + "\n")
@@ -141,7 +141,7 @@ def main():
     steps = a.epochs * (len(xt) // batch)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=3e-3, total_steps=steps)
     # the blocks of the input: a real scan can miss one of them (no Start menu, no Git)
-    o_apps = 3 * D.NG + D.NW + D.NC
+    o_apps = 5 * D.NG + D.NW + D.NC
     for epoch in range(a.epochs):
         net.train()
         perm = torch.randperm(len(xt), device=dev)

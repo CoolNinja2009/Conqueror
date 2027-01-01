@@ -9,7 +9,8 @@
  * so the source is told nothing was left for it to delete (an optimized move).
  *
  * Dragging out: dragging the selection inside the window is drawn by Bare (the highlight and a label at the
- * pointer). Once the pointer leaves the window, the drag goes on in Windows's own loop (plat_dnd_drag_out) with
+ * pointer). Once the pointer leaves the window, or the user goes to a different window (the Windows key, Alt+Tab, a window on
+ * top: plat_dnd_elsewhere), the drag goes on in Windows's own loop (plat_dnd_drag_out) with
  * the shell's data object for the items, so Explorer, the desktop and other apps take them as they would Explorer's.
  *
  * Entries of an archive tab can only be copied. Dropped on a folder in the window, they go through the archive's
@@ -28,6 +29,7 @@
 #include "ops.h"
 #include "ui_net.h"
 #include "rpath.h"
+#include "picker.h"
 
 /* CONQUEROR_DND_LOG=file: what the drag code decides, for finding out why a drag went wrong. */
 void ui_dnd_log(const char *fmt, ...) {
@@ -59,6 +61,7 @@ typedef struct Zone {
     bool peer;                    /* a computer of the Conqueror network: dir is its device ID, a drop sends */
     int pin;                      /* the Pinned section: a drop pins the folders before pin - 1 (0: not this kind) */
     bool bin;                     /* the Recycle Bin: a drop deletes (after the usual question) */
+    bool board;                   /* the board of the Open dialog: a drop chooses the files */
     bool rest;                    /* takes nothing: a tab with no folder, which opens when a drag rests on it */
 } Zone;
 
@@ -121,6 +124,11 @@ void ui_dnd_bin_zone(BareId id, BareRect r) {
     add_zone(id, r, L"", false);
     if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].bin = true;
 }
+void ui_dnd_board_zone(BareId id, BareRect r) {
+    int before = zw_dirty ? zone_n[zw] : 0;
+    add_zone(id, r, L"", false);
+    if (zw_dirty && zone_n[zw] > before) zones[zw][zone_n[zw] - 1].board = true;
+}
 void ui_dnd_rest_zone(BareId id, BareRect r) {
     int before = zw_dirty ? zone_n[zw] : 0;
     add_zone(id, r, L"", false);
@@ -167,6 +175,7 @@ static struct {
     bool hot_peer;              /* the zone is a computer of the Conqueror network: hot_dir is its device ID */
     int hot_pin;                /* the zone is the Pinned section: pin before pin hot_pin - 1 (0: not this kind) */
     bool hot_bin;               /* the zone is the Recycle Bin */
+    bool hot_board;             /* the zone is the board of the Open dialog */
     int folders;                /* 0: not looked at yet, 1: all dragged items are folders, 2: not all */
     uint32_t effect;            /* what a drop now would do */
     int refusal;                /* why nothing would: 0, or REFUSE_* */
@@ -195,6 +204,7 @@ static struct {
     bool peer;
     int pin;                    /* pinned before pin - 1 (0: not a pin drop) */
     bool bin;                   /* deleted (to the Recycle Bin) */
+    bool board;                 /* goes to the board of the Open dialog */
     bool link;                  /* shortcuts to them made in dir */
     ArcDrag *arc;               /* archive entries: extracted into dir */
     wchar_t *text;              /* a web link or text: a file made from it in dir */
@@ -369,7 +379,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
-            if (i == app.active) tab_select_soon(app.tabs[i], leaf);
+            if (app_tab_shown(app.tabs[i])) tab_select_soon(app.tabs[i], leaf);
         }
 }
 
@@ -487,6 +497,12 @@ static BareVec2 pointer_at(int x, int y) {
     return (BareVec2){ (float)x / k, (float)y / k };
 }
 
+/* The board only reads the files. A web link and text are not files. */
+static uint32_t board_effect(void) {
+    if (D.from_arc || D.other == OTHER_URL || D.other == OTHER_TEXT) return PLAT_DROP_NONE;
+    return (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : D.other ? PLAT_DROP_NONE : D.allowed & PLAT_DROP_LINK;
+}
+
 static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
     D.at = at;
     const Zone *z = zone_at(at.x, at.y);
@@ -506,8 +522,10 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot_peer = z->peer;
         D.hot_pin = z->pin;
         D.hot_bin = z->bin;
+        D.hot_board = z->board;
         D.refusal = REFUSE_NONE;
         D.effect = z->rest || self ? PLAT_DROP_NONE
+                 : z->board ? board_effect()
                  : z->pin ? pin_effect()
                  : z->bin ? (D.from_arc ? PLAT_DROP_NONE : D.allowed & PLAT_DROP_MOVE)
                  : z->peer ? (!D.from_arc && (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
@@ -515,7 +533,7 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
                  : z->execute ? ((D.allowed & PLAT_DROP_LINK) ? PLAT_DROP_LINK :
                                 (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY : PLAT_DROP_NONE)
                               : decide(D.hot_dir, ctrl, shift, alt);
-        if (D.other) {   /* no file paths: only a folder takes them, as a copy (a link: as a shortcut) */
+        if (D.other && !z->board) {   /* no file paths: only a folder takes them, as a copy (a link: as a shortcut) */
             bool folder = !z->pin && !z->bin && !z->peer && !z->execute && D.hot_dir[0] && !ui_arc_in_archive(D.hot_dir);
             D.effect = !folder ? PLAT_DROP_NONE
                      : (D.allowed & PLAT_DROP_COPY) ? PLAT_DROP_COPY
@@ -528,6 +546,7 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
         D.hot_peer = false;
         D.hot_pin = 0;
         D.hot_bin = false;
+        D.hot_board = false;
         D.effect = PLAT_DROP_NONE;
         D.refusal = REFUSE_NONE;
     }
@@ -536,7 +555,9 @@ static void retarget(BareVec2 at, bool ctrl, bool shift, bool alt) {
 
 /* The label Windows shows under the drag image: "Move to %1" with the folder's name. */
 static void describe(PlatDragData *data) {
-    if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
+    if (D.effect != PLAT_DROP_NONE && D.hot_board) {
+        plat_dnd_describe(data, PLAT_DROP_IMAGE_COPY, L"Choose for the app", NULL);
+    } else if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_LINK, L"Pin to sidebar", NULL);
     } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {
         plat_dnd_describe(data, PLAT_DROP_IMAGE_MOVE, L"Move to %1", W_WIDE(W_BIN));
@@ -589,8 +610,8 @@ static void loop_frame(bool now) {
 /* A tab from a Conqueror window (ui_tabdock.c): it goes to the tab bar, not to a folder. */
 static struct { bool on; char token[40]; PlatDragData *data; uint32_t effect; BareVec2 at; } TabDrag;
 
-static uint32_t tab_over(BareVec2 at) {
-    uint32_t e = ui_tabdock_over(at);
+static uint32_t tab_over(BareVec2 at, uint32_t ks) {
+    uint32_t e = ui_tabdock_over(at, (ks & PLAT_DRAG_CTRL) != 0);
     TabDrag.at = at;
     if (e != TabDrag.effect && TabDrag.data)
         plat_dnd_describe(TabDrag.data, e ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_NONE,
@@ -604,7 +625,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
     if (TabDrag.on) {
         TabDrag.data = data;
         TabDrag.effect = 0xFFFFFFFFu;   /* describe it the first time */
-        return tab_over(pointer_at(x, y));
+        return tab_over(pointer_at(x, y), ks);
     }
     if (!D.ours) {
         drag_clear();
@@ -628,7 +649,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
 }
 
 static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
-    if (TabDrag.on) return tab_over(pointer_at(x, y));
+    if (TabDrag.on) return tab_over(pointer_at(x, y), ks);
     if (!D.active) return PLAT_DROP_NONE;
     D.allowed = allowed;
     if (!D.ours) D.right = (ks & PLAT_DRAG_RIGHT) != 0;
@@ -658,7 +679,7 @@ static void dt_leave(void) {
 }
 
 static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
-    if (TabDrag.on) return tab_over(pointer_at(x, y));
+    if (TabDrag.on) return tab_over(pointer_at(x, y), ks);
     uint32_t e = PLAT_DROP_NONE;
     if (D.active) {
         D.allowed = allowed;
@@ -668,7 +689,7 @@ static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
         retarget(pointer_at(x, y), c, s, a);
         e = D.effect;
         /* The right button dragged to a folder: Explorer's menu of what to do */
-        if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.other && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
+        if ((ks & PLAT_DRAG_RIGHT) && e != PLAT_DROP_NONE && !D.other && !D.hot_board && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute &&
             !D.from_arc) {
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
@@ -688,7 +709,9 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         TabDrag.data = NULL;
         return e != PLAT_DROP_NONE ? ui_tabdock_drop(TabDrag.token, TabDrag.at) : PLAT_DROP_NONE;
     }
-    if (e != PLAT_DROP_NONE && D.other == OTHER_VIRTUAL) {
+    if (e != PLAT_DROP_NONE && D.other == OTHER_VIRTUAL && D.hot_board) {
+        picker_board_data(data);
+    } else if (e != PLAT_DROP_NONE && D.other == OTHER_VIRTUAL) {
         ui_xfer_drop_virtual(data, D.hot_dir);   /* the files are read from the data now, on a worker */
     } else if (e != PLAT_DROP_NONE && D.other && !P.waiting) {
         P.waiting = true;
@@ -706,7 +729,8 @@ static uint32_t dt_drop(PlatDragData *data, uint32_t e) {
         P.peer = D.hot_peer;
         P.pin = D.hot_pin;
         P.bin = D.hot_bin;
-        P.link = e == PLAT_DROP_LINK && !D.hot_pin && !D.hot_execute && !D.hot_peer;
+        P.board = D.hot_board;
+        P.link = e == PLAT_DROP_LINK && !D.hot_board && !D.hot_pin && !D.hot_execute && !D.hot_peer;
         P.arc = D.arc;          /* taken over */
         D.arc = NULL;
         wcsncpy(P.dir, D.hot_dir, ADDR_MAX - 1);
@@ -873,7 +897,8 @@ void ui_dnd_frame(void) {
     if (swallow > 0) swallow--;
     if (P.waiting) {
         P.waiting = false;
-        if (!P.arc && !P.execute && !P.peer && !P.link && !P.bin && !P.pin && ui_download_drop(P.text, P.paths, P.paths ? P.count : 0, P.dir)) { }
+        if (P.board) picker_board_files(active_tab(), (const wchar_t *const *)P.paths, P.count);
+        else if (!P.arc && !P.execute && !P.peer && !P.link && !P.bin && !P.pin && ui_download_drop(P.text, P.paths, P.paths ? P.count : 0, P.dir)) { }
         else if (P.text) text_drop(P.text, P.url, P.dir);
         else if (P.pin) pin_drop(P.paths, P.count, P.pin - 1);
         else if (P.bin) ui_ops_delete_paths((const wchar_t *const *)P.paths, P.count, false);
@@ -889,7 +914,7 @@ void ui_dnd_frame(void) {
         P.arc = NULL;
         P.pin = 0;
         P.bin = false;
-        P.link = P.execute = P.peer = P.move = false;   /* a drop of text or a link does not set them */
+        P.board = P.link = P.execute = P.peer = P.move = false;   /* a drop of text or a link does not set them */
         free(P.text);
         P.text = NULL;
     }
@@ -899,11 +924,19 @@ void ui_dnd_frame(void) {
     BareVec2 at = played() ? bare_mouse() : pointer_at(sx, sy);
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { ui_dnd_log("escape"); drag_clear(); swallow = 2; return; }
+    bool outside = at.x < 0 || at.y < 0 || at.x >= app.win.x || at.y >= app.win.y;
+    bool elsewhere = !played() && plat_dnd_elsewhere();
     if (!button_down()) {
+        if (elsewhere) {        /* the release was for the other window: the folder below it must not get the files */
+            ui_dnd_log("release over a different window");
+            drag_clear();
+            swallow = 2;
+            return;
+        }
         retarget(at, ctrl, shift, alt);
         ui_dnd_log("release at %.0f,%.0f effect %u into %ls", at.x, at.y, D.effect, D.hot_dir);
         uint32_t e = D.effect;
-        if (D.right && e != PLAT_DROP_NONE && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute) {
+        if (D.right && e != PLAT_DROP_NONE && !D.hot_board && !D.hot_pin && !D.hot_bin && !D.hot_peer && !D.hot_execute) {
             /* the right button: Explorer's menu of what to do */
             uint32_t can = D.allowed & (PLAT_DROP_COPY | PLAT_DROP_MOVE);
             if (D.from_arc || ui_arc_in_archive(D.hot_dir)) can &= PLAT_DROP_COPY;
@@ -912,7 +945,9 @@ void ui_dnd_frame(void) {
             static const wchar_t *const labels[4] = { L"Move here", L"Copy here", L"Create " W_WIDE(W_SHORTCUT) L"s here", L"Cancel" };
             e = plat_dnd_choose(sx, sy, can, e, labels);
         }
-        if (e != PLAT_DROP_NONE && D.hot_pin) {
+        if (e != PLAT_DROP_NONE && D.hot_board) {
+            picker_board_files(active_tab(), (const wchar_t *const *)D.paths, D.count);
+        } else if (e != PLAT_DROP_NONE && D.hot_pin) {
             pin_drop(D.paths, D.count, D.hot_pin - 1);
         } else if (e != PLAT_DROP_NONE && D.hot_bin) {
             ui_ops_delete_paths((const wchar_t *const *)D.paths, D.count, false);
@@ -928,9 +963,9 @@ void ui_dnd_frame(void) {
         swallow = 2;
         return;
     }
-    if (at.x < 0 || at.y < 0 || at.x >= app.win.x || at.y >= app.win.y) {
-        ui_dnd_log("out at %.0f,%.0f (window %.0fx%.0f)", at.x, at.y, app.win.x, app.win.y);
-        D.to_ole = true;        /* out of the window: Windows carries it on */
+    if (outside || elsewhere) {
+        ui_dnd_log("%s at %.0f,%.0f (window %.0fx%.0f)", outside ? "out" : "elsewhere", at.x, at.y, app.win.x, app.win.y);
+        D.to_ole = true;        /* out of the window, or to a window on top of it: Windows carries it on */
         D.hot = 0;
         return;
     }
@@ -969,7 +1004,10 @@ void ui_dnd_overlay(void) {
     }
     uint32_t glyph = IC_COPY;
     BareColor tint = L.accent;
-    if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
+    if (D.effect != PLAT_DROP_NONE && D.hot_board) {
+        snprintf(label, sizeof label, "Choose for the app");
+        glyph = IC_PASTE;
+    } else if (D.effect != PLAT_DROP_NONE && D.hot_pin) {
         snprintf(label, sizeof label, "Pin to sidebar");
         glyph = IC_PIN;
     } else if (D.effect != PLAT_DROP_NONE && D.hot_bin) {

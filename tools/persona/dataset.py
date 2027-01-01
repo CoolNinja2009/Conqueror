@@ -38,7 +38,7 @@ SI = {s: i for i, s in enumerate(SID)}
 TID = spec.title_ids()
 TI = {t: i for i, t in enumerate(TID)}
 NG, NW, NC, NA, NS, NT = len(GID), len(WORDS), len(CWORDS), len(APPS), len(SID), len(TID)
-NIN = 3 * NG + NW + NC + NA + NS
+NIN = 5 * NG + NW + NC + NA + NS
 
 LEX_IDX = {k: np.array([WI[w] for w in v.split()]) for k, v in spec.LEX.items()}
 CLEX_IDX = {k: np.array([CI[w] for w in v.split()]) for k, v in spec.CLEX.items()}
@@ -50,6 +50,8 @@ DIR_GROUPS = np.array([GI["dep_dir"], GI["app_install"], GI["game_install"]])
 NAME_GROUPS = np.array([GI["dup"], GI["screenshot"], GI["camera"], GI["episode"]])
 CODE_GROUPS = np.array([GI[g] for g in "c_cpp csharp java python js_ts web rust go shell sql lua php_ruby mobile "
                                        "lowlevel shader notebook".split()])
+CODE_SET = set(CODE_GROUPS.tolist())
+DIR_SET = set(DIR_GROUPS.tolist())
 
 # A title that is the only title of its person.
 ALONE = {"minimalist", "newhere"}
@@ -72,6 +74,20 @@ BG_APPS = dict(base=0.45, office=0.2, media=0.15, game=0.1)
 POLLUTION = dict(config=300, binary=500, png=300, log=80, text=150, database=10, font=20, wav=60, shader=10, lua=20,
                  web=60, js_ts=120)
 
+# On how many days of a year such a file comes or changes on an ordinary disk.
+BG_DAYS = dict(photo=14, png=22, pdf=14, worddoc=7, sheet=3, slides=2, text=16, exe=12, archive=12, shortcut=10, video=9,
+               audio=7, memeimg=8, log=20, config=22, ebook=1, font=2, partial=2, binary=8, database=8, web=3, js_ts=2,
+               shell=2, wav=2)
+# What a day of code also makes: the group, its part of the days, files for each day.
+CODE_SIDE = [("config", 0.6, 15), ("markdown", 0.45, 5), ("text", 0.45, 8), ("log", 0.4, 3), ("binary", 0.3, 8),
+             ("png", 0.5, 15), ("exe", 0.3, 3), ("archive", 0.25, 5), ("shell", 0.4, 4), ("build_meta", 0.35, 2),
+             ("oss_meta", 0.2, 2), ("lock", 0.12, 0.5), ("ai_agent", 0.12, 0.5), ("shader", 0.08, 5), ("database", 0.1, 1),
+             ("vector", 0.08, 2), ("font", 0.05, 4), ("dataset", 0.08, 2), ("web", 0.2, 4), ("model", 0.03, 1)]
+KEEPER = np.array([t in spec.KEEPERS for t in TID])
+# The titles that a pile of files from other persons can suggest: sample packs, clones, assets, installed programs.
+FREQ_PILE = np.where(KEEPER, 0.0, FREQ2)
+FREQ_PILE = FREQ_PILE / FREQ_PILE.sum()
+
 WORD_RATE = np.full(NW, 2e-5)        # chance that a file name has the word, for a person without the title
 for w in spec.COMMON_WORDS:
     if w in WI:
@@ -85,6 +101,11 @@ def beta(rng, mean, conc=12.0):
 
 def logn(rng, sigma):
     return float(rng.lognormal(0.0, sigma))
+
+
+def join_days(a, b):
+    """Days with a or b, when the two have nothing to do with each other."""
+    return 365.0 * (1.0 - (1.0 - min(a, 365.0) / 365.0) * (1.0 - min(b, 365.0) / 365.0))
 
 
 def make_profile(rng):
@@ -110,8 +131,15 @@ def make_profile(rng):
     if rng.random() < 0.2:
         bulk[int(rng.integers(k))] = float(rng.uniform(4.0, 40.0))
 
+    # The files of a person who makes things tell little about how much this person does: the days tell it.
+    vol = [1.0 if KEEPER[i] else logn(rng, 1.0) for i in ids]
     gc = np.zeros(NG)
     gb = np.zeros(NG)
+    ed = np.zeros(NG)                              # days with changes, and days with openings
+    od = np.zeros(NG)
+    # Some disks do not keep the time of the last opening, and a backup hides a part of it.
+    sees_open = 0.0 if rng.random() < 0.15 else float(rng.uniform(0.1, 1.0))
+    sees_use = rng.random() > 0.12                 # the system knows when a program was used
     nw = np.zeros(NW)
     cw = np.zeros(NC)
     ap = np.zeros(NA)
@@ -137,12 +165,31 @@ def make_profile(rng):
         for g, mean in POLLUTION.items():
             if rng.random() < 0.6:
                 gc[GI[g]] += rng.poisson(mean * pm * logn(rng, 1.0))
+    # A real disk is not tidy. A person who sits at the PC all day has some files of nearly each type, and new pictures,
+    # songs, installers and settings on many days, without a hobby behind them.
+    busy = logn(rng, 1.0) * (0.02 if partial else 1.0)
+    for i in np.flatnonzero(rng.random(NG) < min(0.7, 0.3 * busy)):
+        if not DIR_SET & {int(i)}:
+            gc[i] += rng.poisson(12 * min(busy, 6.0) * logn(rng, 1.3))
+            ed[i] = min(gc[i], rng.poisson(3 * min(busy, 4.0) * logn(rng, 0.7)))
+    for g, mean in BG_DAYS.items():
+        i = GI[g]
+        if gc[i]:
+            changed = min(gc[i], 330.0, rng.poisson(mean * min(busy, 8.0) * logn(rng, 0.7)))
+            ed[i] = join_days(ed[i], changed)
+            od[i] = min(gc[i], 200.0, rng.poisson(0.5 * mean * min(busy, 8.0) * sees_open * logn(rng, 0.7)))
     if rng.random() < 0.3 * min(1.0, bgm * 3):
         gc[GI["game_install"]] += rng.poisson(6 * logn(rng, 0.9))
 
     # ---- the files of each title
-    for t_i, a, bk in zip(ids, acts, bulk):
+    code_days = 0.0
+    used = np.zeros(NA)
+    for t_i, a, bk, vo in zip(ids, acts, bulk, vol):
         t = spec.TITLES[t_i]
+        keeper = KEEPER[t_i]
+        bk = bk * vo
+        days = 365.0 * (1.0 - math.exp(-(0.12 if keeper else 0.45) * a * logn(rng, 0.7 if keeper else 0.3)))
+        opens = 365.0 * (1.0 - math.exp(-0.15 * a * logn(rng, 0.7))) * sees_open
         groups = dict(t["groups"])
         if "games" in t["scal"]:
             groups["game_install"] = t["scal"]["games"]
@@ -151,6 +198,12 @@ def make_profile(rng):
                 continue                                   # this person does not have this kind of file
             n = rng.poisson(mean * a * bk * logn(rng, 0.7))
             gc[GI[g]] += n
+            part_of = rng.uniform(0.4, 1.0) if n_g < 3 else rng.uniform(0.05, 0.6)
+            changed = min(days * part_of, n * rng.uniform(0.3, 1.0))
+            ed[GI[g]] = join_days(ed[GI[g]], changed)
+            od[GI[g]] = join_days(od[GI[g]], min(opens * part_of, n * rng.uniform(0.3, 1.0)))
+            if GI[g] in CODE_SET:
+                code_days = max(code_days, changed) + 0.3 * min(code_days, changed)
             if g == "video":
                 video_mb += n * t["scal"].get("videomb", 300.0) * logn(rng, 0.5)
         for lex, mean in t["lex"].items():
@@ -164,7 +217,54 @@ def make_profile(rng):
         for lex, p in t["apps"].items():
             idx = APP_IDX[lex]
             q = p * min(1.0, 1.2 * a) * 0.6
-            ap[idx] = np.maximum(ap[idx], rng.random(len(idx)) < q)
+            have = rng.random(len(idx)) < q
+            ap[idx] = np.maximum(ap[idx], have)
+            # many programs start without Explorer (git, python), so the system does not know of their use
+            u = rng.random(len(idx))
+            used[idx] = np.maximum(used[idx], have * np.where(u < 0.5, 1.0, np.where(u < 0.72, 0.6, 0.25)))
+
+    # ---- piles: files of other persons that suggest a title. They came in some hours and nobody works with them, and the
+    # programs for them are there but not in use. The labels do not change.
+    if not partial and TID[primary] not in ALONE and rng.random() < 0.45:
+        for _ in range(int(rng.integers(1, 4))):
+            j = int(rng.choice(NT, p=FREQ_PILE))
+            if j in ids:
+                continue
+            t = spec.TITLES[j]
+            size = float(rng.uniform(0.2, 2.5)) * logn(rng, 0.8)
+            tried = float(rng.uniform(0.0, 12.0))              # the days on which the person tried it
+            for g, mean in t["groups"].items():
+                if rng.random() < 0.3:
+                    continue
+                n = rng.poisson(mean * size * logn(rng, 0.8))
+                i = GI[g]
+                gc[i] += n
+                ed[i] = join_days(ed[i], min(n, rng.uniform(0.2, 1.0) * tried + rng.integers(0, 4)))
+                od[i] = join_days(od[i], min(n, rng.uniform(0.0, 1.0) * tried * sees_open + rng.integers(0, 3)))
+                if i in CODE_SET:
+                    code_days = join_days(code_days, min(n, tried))
+                if g == "video":
+                    video_mb += n * t["scal"].get("videomb", 300.0) * logn(rng, 0.5)
+            for lex, mean in t["lex"].items():
+                idx = LEX_IDX[lex]
+                hits = rng.poisson(mean * size * logn(rng, 0.6))
+                if hits:
+                    nw[idx] += rng.multinomial(hits, rng.dirichlet(np.full(len(idx), 0.6)))
+            for lex, p in t["apps"].items():
+                idx = APP_IDX[lex]
+                have = rng.random(len(idx)) < p * 0.6
+                ap[idx] = np.maximum(ap[idx], have)
+                u = rng.random(len(idx))
+                used[idx] = np.maximum(used[idx], have * np.where(u < 0.1, 1.0, np.where(u < 0.35, 0.6, 0.25)))
+
+    # ---- code leaves other files: settings, notes, logs, builds, pictures of the program
+    if code_days > 10:
+        for g, share, n in CODE_SIDE:
+            if rng.random() < 0.7:
+                changed = min(code_days, 330.0) * share * rng.uniform(0.2, 1.3)
+                ed[GI[g]] = join_days(ed[GI[g]], changed)
+                od[GI[g]] = join_days(od[GI[g]], 0.2 * changed * sees_open)
+                gc[GI[g]] += rng.poisson(changed * n * logn(rng, 1.0))
 
     for lex, mean in BG_LEX.items():
         idx = LEX_IDX[lex]
@@ -175,9 +275,14 @@ def make_profile(rng):
     for lex, p in BG_APPS.items():
         idx = APP_IDX[lex]
         ap[idx] = np.maximum(ap[idx], rng.random(len(idx)) < p * app_scale)
-    ap = np.maximum(ap, rng.random(NA) < 0.008 * app_scale)       # programs without a reason
+    ap = np.maximum(ap, rng.random(NA) < min(0.12, 0.02 * busy) * app_scale)    # programs without a reason
     if rng.random() < 0.08:
         ap[:] = 0                                                 # the scan could not read the Start menu
+    if sees_use:
+        # the programs without a title: some are in use
+        u = rng.random(NA)
+        rest = np.where(u < 0.3, 1.0, np.where(u < 0.5, 0.6, 0.25))
+        ap = np.where(ap > 0, np.where(used > 0, used, rest), 0.0)
 
     # ---- sizes
     for g in range(NG):
@@ -193,7 +298,7 @@ def make_profile(rng):
     mb = float(gb[file_groups].sum()) + other * 0.5 * logn(rng, 1.0)
 
     # ---- words that the titles do not explain
-    nw += rng.poisson(files * WORD_RATE * rng.lognormal(0.0, 1.0, NW))
+    nw += rng.poisson(files * WORD_RATE * logn(rng, 0.8) * rng.lognormal(0.0, 1.3, NW))
 
     # ---- Git
     repos = 0
@@ -246,6 +351,14 @@ def make_profile(rng):
                 return v
         return default
 
+    code_days = min(code_days, 365.0)
+    sc[SI["codedays"]] = round(max(code_days, ed[CODE_GROUPS].max()))
+    # only the last 300 commits of each repository are read
+    sc[SI["commitdays"]] = round(min(sc[SI["codedays"]] * rng.uniform(0.3, 1.0), commits * rng.uniform(0.1, 0.6)))
+    projects = repos * rng.uniform(0.7, 1.1)
+    if code_days > 5:
+        projects += rng.poisson(0.05 * code_days * logn(rng, 0.8))   # projects without Git
+    sc[SI["projects"]] = round(projects)
     code = float(gc[CODE_GROUPS].sum())
     code_share = code / max(files, 1.0)
     sc[SI["files"]] = files
@@ -303,11 +416,12 @@ def make_profile(rng):
     # between the titles, so a second hobby gets a small share. This label does not divide.
     z = np.zeros(NT)
     for t_i, wi, a in zip(ids, w, acts):
-        if a >= 0.1 or (partial and t_i == primary):   # a tenth of the full amount and more: the title applies
+        # a tenth of the full amount and more: the title applies. A person who makes things needs about a month of work.
+        if a >= (0.1 if KEEPER[t_i] else 0.2) or (partial and t_i == primary):
             z[t_i] = 1.0
     if y[TI["casual"]] >= 0.3:
         z[TI["casual"]] = 1.0
-    return dict(gc=gc, gb=gb, nw=nw, cw=cw, ap=ap, sc=sc), y, z
+    return dict(gc=gc, gb=gb, nw=nw, cw=cw, ap=ap, sc=sc, ed=np.round(ed), od=np.round(od)), y, z
 
 
 def features(p):
@@ -321,6 +435,8 @@ def features(p):
     x[o:o + NG] = np.minimum(1.0, np.log1p(gc) / 12.0); o += NG
     x[o:o + NG] = np.sqrt(np.minimum(1.0, gc / files)); o += NG
     x[o:o + NG] = np.sqrt(np.minimum(1.0, gb / mb)); o += NG
+    x[o:o + NG] = np.minimum(1.0, np.log1p(p["ed"]) / 5.9); o += NG
+    x[o:o + NG] = np.minimum(1.0, np.log1p(p["od"]) / 5.9); o += NG
     x[o:o + NW] = np.minimum(1.0, np.log1p(nw) / 9.0); o += NW
     x[o:o + NC] = np.sqrt(np.minimum(1.0, cw / commits)); o += NC
     x[o:o + NA] = ap; o += NA
@@ -342,6 +458,9 @@ def features(p):
     s[SI["apps"]] = math.log1p(sc[SI["apps"]]) / 7.0
     s[SI["videomb"]] = math.log10(1.0 + sc[SI["videomb"]]) / 4.0
     s[SI["drives"]] = sc[SI["drives"]] / 8.0
+    s[SI["projects"]] = math.log1p(sc[SI["projects"]]) / 5.0
+    s[SI["codedays"]] = math.log1p(sc[SI["codedays"]]) / 5.9
+    s[SI["commitdays"]] = math.log1p(sc[SI["commitdays"]]) / 5.9
     x[o:o + NS] = np.clip(s, 0.0, 1.0)
     return x
 

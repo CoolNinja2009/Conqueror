@@ -191,7 +191,7 @@ static void run(const Cand *c, bool new_tab) {
     case G_GO: tab_go(t, LOC_DIR, P.go, NULL); break;
     case G_PLACE: tab_go(t, LOC_DIR, app.places[c->action].path, NULL); break;
     case G_DRIVE: tab_go(t, LOC_DIR, P.drives[c->action].root, NULL); break;
-    case G_TAB: if (c->action < app.tab_count) { app.active = c->action; app.pane = 0; app_show_files(); } break;
+    case G_TAB: if (c->action < app.tab_count) { app_activate(c->action); app_show_files(); } break;
     case G_CMD: command(t, c->action); break;
     case G_SEARCH:   /* the text as it is: as one argument, words with a space would get quotes */
         ui_cmd(UC_EVERYWHERE, t);

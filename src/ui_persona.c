@@ -30,6 +30,7 @@ static struct {
     bool open, all;                /* the sheet; its list of all titles */
     int pick;                      /* the title whose reasons the sheet shows; -1: the first title */
     bool weekly_tried;             /* one weekly scan in each run */
+    bool outdated;                 /* there is a saved profile, but from an older version of the tables: scan again */
 } P;
 
 bool ui_persona_on(void) { return db_get_bool("persona.on", true); }
@@ -79,7 +80,10 @@ static bool take(const char *text) {
 
 void ui_persona_init(void) {
     char *text = malloc(RAW_CAP);
-    if (text && db_get_text("persona.raw", text, RAW_CAP) && take(text)) P.scanned_at = db_get_int("persona.scanned_at", 0);
+    if (text && db_get_text("persona.raw", text, RAW_CAP) && text[0]) {
+        if (take(text)) P.scanned_at = db_get_int("persona.scanned_at", 0);
+        else P.outdated = true;    /* the user asked for a scan before, so the next one starts by itself */
+    }
     free(text);
 }
 
@@ -112,7 +116,7 @@ static void tick(void) {
         return;
     }
     /* the weekly scan: only after a first scan that the user started, and not in the first seconds of a start */
-    if (!P.weekly_tried && have() && ui_persona_on() && bare_time() > 20 && db_now() - P.scanned_at > WEEK_MS) {
+    if (!P.weekly_tried && ui_persona_on() && bare_time() > 20 && (have() ? db_now() - P.scanned_at > WEEK_MS : P.outdated)) {
         P.weekly_tried = true;     /* scanned_at stays: the sheet shows the age of the result */
         start(false);
     }
@@ -183,7 +187,7 @@ static void progress_line(char *out, int cap) {
     persona_scan_state(P.scan, &files, &phase);
     char num[32];
     commas(num, sizeof num, files);
-    if (phase == PERSONA_PHASE_GIT) snprintf(out, (size_t)cap, "Reading the subjects of your commits\xE2\x80\xA6");
+    if (phase == PERSONA_PHASE_GIT) snprintf(out, (size_t)cap, "Reading your Git repositories\xE2\x80\xA6  %s files so far", num);
     else if (phase == PERSONA_PHASE_PROGRAMS) snprintf(out, (size_t)cap, "Reading the list of programs\xE2\x80\xA6");
     else snprintf(out, (size_t)cap, "Reading the names of your files\xE2\x80\xA6  %s so far", num);
 }
@@ -257,8 +261,8 @@ static void result_view(void) {
         }
     }
     /* what the scan found for the title that is picked */
-    char lines[6][112];
-    int n = persona_evidence(P.raw, shown, lines, 6);
+    char lines[8][112];
+    int n = persona_evidence(P.raw, shown, lines, 8);
     bool applies = P.applies[shown] >= 0.5f || shown == first;
     bare_column(.width = BARE_GROW, .gap = 3, .padding = 12, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field) {
         if (applies) snprintf(line, sizeof line, "Why %s", persona_title_name(shown));
@@ -306,8 +310,8 @@ void ui_persona_sheet(void) {
                 bare_wake_in(0.3f);
             } else {
                 text("Conqueror can tell what you are: a programmer, a photographer, a binge watcher or one of 77 others.", 13, L.text);
-                text("A scan reads the names, sizes and dates of your files, the names of your programs and the subjects of your "
-                     "Git commits. It does not read the contents of files. The scan and its "
+                text("A scan reads the names, sizes and dates of your files, the names of your programs and when you last used "
+                     "them, the list of recent files and the subjects of your Git commits. It does not read the contents of files. The scan and its "
                      "result stay on this computer.", 13, L.muted);
             }
             bare_row(.width = BARE_GROW, .gap = 8, .align = BARE_CENTER) {

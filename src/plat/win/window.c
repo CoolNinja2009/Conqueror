@@ -3,18 +3,6 @@
 
 #include "../plat_window.h"
 
-static BOOL CALLBACK find_main(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
-static HWND main_window(void) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&w);
-    return w;
-}
-
 void plat_window_cursor(int *sx, int *sy) {
     POINT p = { 0, 0 };
     GetCursorPos(&p);
@@ -23,7 +11,7 @@ void plat_window_cursor(int *sx, int *sy) {
 }
 
 void plat_window_place(int sx, int sy, float lx, float ly) {
-    HWND w = main_window();
+    HWND w = win_main_window();
     if (!w) return;
     if (IsZoomed(w)) ShowWindow(w, SW_RESTORE);
     RECT r;
@@ -46,7 +34,7 @@ void plat_window_place(int sx, int sy, float lx, float ly) {
 }
 
 bool plat_window_front(void) {
-    HWND w = main_window();
+    HWND w = win_main_window();
     if (!w) return false;
     if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
     if (GetForegroundWindow() == w) return true;
@@ -102,7 +90,7 @@ static struct { bool on; WINDOWPLACEMENT place; LONG_PTR style; } full;
 bool plat_window_fullscreen_on(void) { return full.on; }
 
 bool plat_window_fullscreen(void) {
-    HWND w = main_window();
+    HWND w = win_main_window();
     if (!w) return full.on;
     if (!full.on) {
         MONITORINFO mi = { .cbSize = sizeof mi };

@@ -106,7 +106,7 @@ static void set_value(ProfileSetting s, int v) {
         break;
     case PS_SPLIT:
         ui_start_split_set(on);
-        if (app.split != on) app_split(on);     /* and now */
+        if (app_is_split() != on) app_split(on);     /* and now */
         break;
     case PS_TERM_FOLLOW: ui_term_set_follow(on); break;
     case PS_CONTENT: views_content_set(on); break;
@@ -122,7 +122,6 @@ static void set_value(ProfileSetting s, int v) {
         app.show_hidden = on;
         db_set_bool("hidden_items", on);
         for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
-        if (app.pane2) tab_reload(app.pane2, true);
         break;
     case PS_EXT: app.show_ext = on; db_set_bool("file_extensions", on); break;
     case PS_SIZES: sizes_set_auto(on); break;

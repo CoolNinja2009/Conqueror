@@ -5,18 +5,6 @@
 
 #include "../plat_taskbar.h"
 
-static BOOL CALLBACK find_main(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
-static HWND main_window(void) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_main, (LPARAM)&w);
-    return w;
-}
-
 void plat_taskbar_progress(PlatTaskbar state, int permille) {
     static ITaskbarList3 *bar;
     static bool tried;
@@ -24,7 +12,7 @@ void plat_taskbar_progress(PlatTaskbar state, int permille) {
     static int amount = -1;
     static HWND of;
     if (plat_test_run()) return;
-    HWND w = main_window();
+    HWND w = win_main_window();
     if (!w || (state == last && permille == amount && w == of)) return;
     if (!tried) {
         tried = true;   /* the thread of the window has COM for drag and drop */
@@ -42,7 +30,7 @@ void plat_taskbar_progress(PlatTaskbar state, int permille) {
 }
 
 void plat_taskbar_attention(void) {
-    HWND w = main_window();
+    HWND w = win_main_window();
     if (plat_test_run() || !w || GetForegroundWindow() == w) return;
     FLASHWINFO f = { sizeof f, w, FLASHW_TRAY | FLASHW_TIMERNOFG, 2, 0 };
     FlashWindowEx(&f);

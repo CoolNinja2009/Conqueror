@@ -154,6 +154,11 @@ void plat_dnd_cursor(int *x, int *y) {
     *y = (int)((gy - (float)wy) * k);
 }
 bool plat_dnd_button_down(void) { return (SDL_GetGlobalMouseState(NULL, NULL) & SDL_BUTTON_LMASK) != 0; }
+/* SDL can't tell which window is at the pointer. The keyboard tells when a different window has the front. */
+bool plat_dnd_elsewhere(void) {
+    SDL_Window *w = sd_window();
+    return w && !SDL_GetKeyboardFocus();
+}
 
 PlatDragData *plat_dnd_tab_data(const char *token, const PlatChar *title, bool dark) {
     (void)dark;

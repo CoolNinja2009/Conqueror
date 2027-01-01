@@ -9,6 +9,7 @@ A raw profile has:
   name word counts        words in file names and folder names (the union of LEX)
   commit word counts      words in the subjects of the commits of the user (the union of CLEX)
   app flags               installed programs, from the Start menu and Program Files (the union of APPS)
+  days                    for each file group, on how many days of the last year files changed or were opened
   scalars                 SCALARS
 
 A title (T) tells the generator what a person with that title has on the disk.
@@ -363,6 +364,9 @@ SCALARS = [
     ("videomb", ""),                    # mean size of a video in MB
     ("drives", ""),                     # drives that the scan read
     ("tests", ""),                      # test files for each code file (0..1)
+    ("projects", "software projects"),  # repositories of the user, and folders with a build file and later changes
+    ("codedays", "days with changes to code in the last year"),
+    ("commitdays", "days with commits in the last year"),
 ]
 
 # --------------------------------------------------------------------------------------------------------
@@ -391,7 +395,7 @@ T("prototyper", "Prototyper", "A new app every week, and most of its code comes 
   groups=dict(ai_agent=22, js_ts=1400, python=500, web=300, config=700, markdown=260, lock=16, dep_dir=30, build_meta=45,
               text=60),
   lex=dict(vibe=220, code=1500, web=500), apps=dict(vibe=0.55, dev=0.3),
-  git=G(14, 260, ai=0.55, conv=0.35, lazy=0.08, subjlen=58, night=0.16, weekend=0.32, own=0.95),
+  git=G(30, 260, ai=0.55, conv=0.35, lazy=0.08, subjlen=58, night=0.16, weekend=0.32, own=0.95),
   clex=dict(vibe=0.5, generic=0.9, conv=0.3), scal=dict(tests=0.05), freq=1.5)
 T("webdev", "Web developer", "Components, pages and one more JavaScript framework.",
   groups=dict(js_ts=2600, web=1400, config=900, lock=22, dep_dir=45, build_meta=60, png=400, vector=160, markdown=90,
@@ -657,6 +661,15 @@ T("stargazer", "Stargazer", "Light frames, dark frames and many cold nights.",
   apps=dict(astro=0.6, photo=0.2), freq=0.5)
 
 
+# The titles of persons who keep files. For these the quantity is the evidence. For all other titles the evidence is the
+# work: the days on which the files changed or were opened. A large quantity alone is a download (a sample library, a
+# clone, the data of a program), and it makes no title.
+KEEPERS = set("minimalist newhere casual datahoarder downloadhoarder screenshothoarder desktopdumper dupkeeper neatfreak "
+              "archivist installercollector fontcollector audiophile musiccollector moviecollector animefan mangareader "
+              "bookworm coursecollector memecollector gooner pirate wallpapercollector familyarchivist emulator traveler "
+              "bingewatcher gamer photographer genartist dj distrohopper".split())
+
+
 def title_ids():
     return [t["id"] for t in TITLES]
 
@@ -714,6 +727,7 @@ def check():
     for k in COUNTED_DIRS:
         assert k in gids
     assert len(title_ids()) == len(set(title_ids()))
+    assert KEEPERS <= set(title_ids())
 
 
 if __name__ == "__main__":

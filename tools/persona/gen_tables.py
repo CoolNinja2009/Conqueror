@@ -116,7 +116,7 @@ def text():
         scal = []
         g = t["git"]
         if g:
-            scal += ["repos", "commits"]
+            scal += ["projects", "codedays"]
             if g["ai"] > 0.3: scal.append("ai")
             if g["conv"] > 0.3: scal.append("conv")
             if g["lazy"] > 0.4: scal.append("lazy")
