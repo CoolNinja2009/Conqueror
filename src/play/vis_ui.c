@@ -13,6 +13,7 @@
 #include "vis_custom.h"
 #include "vis_face.h"
 #include "vis_list.h"
+#include "vis_swarm.h"
 #include "kit.h"
 
 typedef struct Choice { const char *label, *value; } Choice;
@@ -31,6 +32,9 @@ static const Native NATIVE[] = {
     { "ASCII", VIS_STYLE_ASCII, "ascii", "ascii-layout", { { "Symmetric", "symmetric" }, { "Left to right", "linear" }, { "Ring", "ring" } } },
     { "3D", VIS_STYLE_PARTICLES, "particles", "particles-ring", { { "Line", "line" }, { "Bars", "bars" }, { "Dots", "dots" } } },
     { "Phonk", VIS_STYLE_PHONK, "phonk", "phonk-look", { { NULL, NULL } } },   /* its items: LOOK */
+#ifdef CONQUEROR_SWARM
+    { "Swarm", VIS_STYLE_SWARM, "swarm", "swarm-mode", { { "Intense", "intense" }, { "Mild", "mild" } } },
+#endif
 };
 enum { NATIVES = sizeof NATIVE / sizeof NATIVE[0] };
 
@@ -280,6 +284,17 @@ static void face_row(VisPlace place) {
     for (int i = 0; face && i < (int)(sizeof PICTURE_ROWS / sizeof PICTURE_ROWS[0]); i++) row(40 + i, &PICTURE_ROWS[i]);
 }
 
+/* Swarm has its own panels: they show on the picture, so this panel closes. */
+static void swarm_rows(void) {
+    bare_column(.width = BARE_GROW, .gap = 6, .pad = { 0, 14, 4, 2 }) {
+        bare_row(.gap = 6) {
+            if (opts_chip(BARE_ID("vis_swarm_settings"), "Settings of Swarm", false, BARE_ROLE_BUTTON)) vis_command("open-settings"), opts_toggle();
+            if (opts_chip(BARE_ID("vis_swarm_shapes"), "Shapes of Swarm", false, BARE_ROLE_BUTTON)) vis_command("open-shapes"), opts_toggle();
+        }
+        bare_text("Drag the picture to turn it. Hold the right mouse button and move to pull the particles. Alt+H shows the keys.", .size = 11, .color = DIM);
+    }
+}
+
 void vis_options_tab(void) {
     const VisOpts *o = vis_options();
     bare_column(.id = BARE_ID("vis_tab"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 8,
@@ -301,11 +316,13 @@ void vis_options_tab(void) {
             bare_text(vis_label(o), .size = 13, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
         }
         if (o->style == VIS_STYLE_CUSTOM) vis_list_rows();
+        if (o->style == VIS_STYLE_SWARM) swarm_rows();
         VisPlace place = o->style == VIS_STYLE_PHONK ? (VisPlace)vis_phonk_place_of(vis_look_now()) : VIS_PLACE_NONE;
         if (place != VIS_PLACE_NONE) face_row(place);
         if (o->style != VIS_STYLE_OFF) {
             for (int i = 0; i < (int)(sizeof ROWS / sizeof ROWS[0]); i++) {
                 const Row *r = &ROWS[i];
+                if (o->style == VIS_STYLE_SWARM && !strcmp(r->key, "sensitivity")) continue;   /* Swarm has its own */
                 if (r->scope == ASCII_ONLY && o->style != VIS_STYLE_ASCII) continue;
                 if (r->scope == PHONK_ONLY && o->style != VIS_STYLE_PHONK) continue;
                 if (r->scope == PARTICLES_ONLY && o->style != VIS_STYLE_PARTICLES) continue;

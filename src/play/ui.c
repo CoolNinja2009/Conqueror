@@ -665,16 +665,17 @@ bool ui_wants_key(PlatPlayKey vk) {
     if (plat_playwin_held(PLAT_PLAYMOD_CTRL) || plat_playwin_held(PLAT_PLAYMOD_ALT)) return false;
     if (vk == PLAT_PLAYKEY_TAB) { U.kbd = true; bare_wake(); return true; }
     if (vk == PLAT_PLAYKEY_ESCAPE && U.menu == MENU_NONE && !opts_open() && (details_is_open() || side_dragging())) return true;
+    if (vk == PLAT_PLAYKEY_ESCAPE && U.menu == MENU_NONE && !opts_open() && vis_has_panel()) return true;
     if (!U.kbd || !U.focus) return false;
     if (vk == PLAT_PLAYKEY_RETURN || vk == PLAT_PLAYKEY_SPACE) return true;
     if (vk == PLAT_PLAYKEY_DELETE) return side_open() == SIDE_QUEUE;
     bool arrow = vk == PLAT_PLAYKEY_LEFT || vk == PLAT_PLAYKEY_RIGHT || vk == PLAT_PLAYKEY_UP || vk == PLAT_PLAYKEY_DOWN ||
                  vk == PLAT_PLAYKEY_HOME || vk == PLAT_PLAYKEY_END;
-    return arrow && (U.focus == BARE_ID("volume") || kit_is_slider(U.focus));
+    return arrow && (vis_has_keys() || U.focus == BARE_ID("volume") || kit_is_slider(U.focus));
 }
 
 bool ui_over_controls(void) { return U.over_ui || U.menu != MENU_NONE || opts_open(); }
-bool ui_typing(void) { return opts_typing() || kit_typing() || details_is_open(); }
+bool ui_typing(void) { return opts_typing() || vis_typing() || kit_typing() || details_is_open(); }
 
 void ui_init(void) {
     side_init();
@@ -688,6 +689,7 @@ void ui_message(int argc, const char **argv) {
     if (!strcmp(a, "queue")) side_toggle(SIDE_QUEUE);
     else if (!strcmp(a, "lyrics")) side_toggle(SIDE_LYRICS);
     else if (!strcmp(a, "sound")) side_toggle(SIDE_SOUND);
+    else if (!strcmp(a, "swarm") && argc > 1) vis_command(argv[1]);
     else if (!strcmp(a, "next")) queue_step(1);
     else if (!strcmp(a, "previous")) queue_step(-1);
     else if (!strcmp(a, "shuffle")) {
@@ -716,6 +718,7 @@ static void open_chosen(void) {
     static bool add;
     f = bare_file_dropped();
     if (f) {
+        if (!n && vis_drop(f)) { bare_wake(); return; }
         if (!n) add = side_hovered() && Q.l.n > 0;
         if (is_subtitle(f) && P.path[0]) mpv_cmd("sub-add", f, "select");
         else if (n < (int)(sizeof many / sizeof *many) && (many[n] = _strdup(f)) != NULL) n++;
@@ -780,7 +783,7 @@ void ui_frame(void) {
     }
     double idle_for = now() - P.last_input;
     bool show = (inside && idle_for < HIDE_AFTER) || P.pause || P.eof || P.idle || U.menu != MENU_NONE || U.dragging ||
-                U.panel_hover || U.volume_drag || opts_open() || side_hovered() || details_is_open() || (U.kbd && U.focus);
+                U.panel_hover || U.volume_drag || opts_open() || side_hovered() || vis_hovered() || details_is_open() || (U.kbd && U.focus);
     if (inside && !show) P.hide_cursor = true;
     else P.hide_cursor = false;
     if (show && !P.pause && !P.eof && U.menu == MENU_NONE) bare_wake_in((float)(HIDE_AFTER - idle_for + 0.05));
@@ -812,6 +815,8 @@ void ui_frame(void) {
             if (show && vis_cover_generated())
                 bare_row(.position = BARE_ABSOLUTE, .x = 18, .y = 50, .passthrough = true) bare_text("Generated cover", .size = 11.5f, .color = FAINT, .nowrap = true);
             if (!(P.idle && !P.path[0])) bottom_panel(size, show);
+            vis_panels(size, 46, 118, side_width(size));
+            if (vis_hovered()) U.over_ui = true;
             side_panel(size);
             if (side_hovered()) U.over_ui = true;
             kit_message(size);
@@ -824,13 +829,15 @@ void ui_frame(void) {
         }
         /* the video itself: what's left of the clicks */
         BareState root = bare_this();
+        bool free_mouse = !U.over_ui && U.menu == MENU_NONE && !opts_open() && !P.pip;
+        bool dragged = vis_mouse(free_mouse && root.pressed, free_mouse && root.right_pressed);
         if (!U.over_ui) {
             if (root.double_clicked) { U.click_at = 0; if (P.pip) win_pip(false); else mpv_cmd("cycle", "fullscreen", NULL); }
-            else if (root.clicked) {
+            else if (root.clicked && !dragged) {
                 if (opts_open()) opts_toggle();
                 else if (!P.idle && !P.pip) U.click_at = now();
             }
-            if (root.right_clicked || (U.right_again == 1 && ui_right_again(root))) {   /* the last frame: a row or a button comes first */ U.menu = MENU_CONTEXT; U.menu_at = m; }
+            if ((root.right_clicked && !dragged) || (U.right_again == 1 && ui_right_again(root))) {   /* the last frame: a row or a button comes first */ U.menu = MENU_CONTEXT; U.menu_at = m; }
             /* the wheel over the video goes to mpv from the window's messages (play.c) */
         }
     }

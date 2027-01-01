@@ -7,7 +7,9 @@ expect image "Visualizer"
 click #settings
 click tab "Visualizer"
 expect radio "Grin" checked
+hover text "Background picture"
 expect text "Background picture"
+hover text "statue.png"
 expect text "statue.png"
 hover button "Choose a picture…"
 expect button "Choose a picture…"

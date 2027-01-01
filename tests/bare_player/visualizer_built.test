@@ -7,6 +7,7 @@ expect image "Visualizer"
 click #settings
 click tab "Visualizer"
 expect radio "Shadow" checked
+hover text "Built-in picture"
 expect text "Built-in picture"
 shot "visualizer_built.png"
 click button "Remove"

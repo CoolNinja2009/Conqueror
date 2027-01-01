@@ -31,6 +31,8 @@ void panel_show(bool open);
 bool panel_open(void);
 bool panel_has_text(void);                       /* a text field of the panel has the keyboard */
 bool panel_has_keys(void);                       /* a control of the panel has the keyboard: it uses the arrows, Space and Enter */
-void panel(BareVec2 window);
+bool panel_hovered(void);
+/* top: where it starts. alone: the test program, where S opens it. In the player it is Alt+S, and the player has the volume. */
+void panel(BareVec2 window, float top, bool alone);
 
 #endif

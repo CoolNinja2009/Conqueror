@@ -39,7 +39,7 @@ typedef enum SettingGroup { G_BLASTS, G_BUILDS, G_SHAPES, G_SOUND, G_MOTION, G_C
     X(shape_change_blast, G_SHAPES, "Length in an explosion",   0.2f, 8, 1.1f, K_SECONDS, "") \
     X(shape_title,      G_SHAPES, "Song name at the start",     0, 20, 6.5f, K_SECONDS, "0: no name") \
     X(shape_order,      G_SHAPES, "Order",                      0, 1, 0, K_CHOICE, "Mixed|As in the list") \
-    X(shape_stars,      G_SHAPES, "Only shapes with a star",    0, 1, 0, K_SWITCH, "Press L and click the stars") \
+    X(shape_stars,      G_SHAPES, "Only shapes with a star",    0, 1, 0, K_SWITCH, "Click the stars in the list of shapes") \
     X(shape_size,       G_SHAPES, "Size",                       0.3f, 2, 1, K_PERCENT, "") \
     X(shape_fuzz,       G_SHAPES, "Blur of the lines",          0, 20, 1, K_PERCENT, "More: a cloud. Less: thin lines") \
     X(shape_life,       G_SHAPES, "Movement",                   0, 3, 1, K_PERCENT, "Wings, legs, waves and wind") \

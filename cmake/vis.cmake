@@ -92,6 +92,19 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
     src/play/shaders/vis_ball.glsl
 )
 
+# Swarm (experiments/swarm): the particles in 3D. The test program has its own project, and the player takes the same files. Windows only for now.
+if(WIN32)
+    set(SWARM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/experiments/swarm)
+    add_library(conq_swarm STATIC ${SWARM_DIR}/show.c ${SWARM_DIR}/panel.c ${SWARM_DIR}/settings.c ${SWARM_DIR}/song.c ${SWARM_DIR}/swarm_gpu.c
+        ${SWARM_DIR}/shapes.c ${SWARM_DIR}/shapes_math.c ${SWARM_DIR}/shapes_life.c ${SWARM_DIR}/shapes_things.c ${SWARM_DIR}/shapes_own.c)
+    target_compile_options(conq_swarm PRIVATE ${SPLORER_WARNINGS} /wd4244 /wd4305)    # tables of float with whole numbers
+    target_include_directories(conq_swarm PRIVATE ${SWARM_DIR}/generated)
+    target_link_libraries(conq_swarm PUBLIC conq_vis bare SDL3::SDL3-static)
+    target_sources(ConquerorPlayer PRIVATE src/play/vis_swarm.c)
+    target_compile_definitions(ConquerorPlayer PRIVATE CONQUEROR_SWARM)
+    target_link_libraries(ConquerorPlayer PRIVATE conq_swarm)
+endif()
+
 # The controller (vis.c) and the tab (vis_ui.c) are parts of the player.
 target_sources(ConquerorPlayer PRIVATE src/play/vis.c src/play/vis_ui.c src/play/vis_face.c src/play/vis_list.c)
 target_include_directories(ConquerorPlayer PRIVATE "${CMAKE_BINARY_DIR}/generated")

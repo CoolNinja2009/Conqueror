@@ -26,6 +26,13 @@ void vis_cover_changed(const char *path);   /* the user changed the cover of thi
 bool vis_cover_generated(void);     /* the cover in the visualiser is drawn from the names */
 /* The visualiser, the full size of the window. Call it first in the root stack, below all controls. */
 void vis_view(BareVec2 size);
+/* The panels of Swarm, above the picture and below the menus. top, bottom and side: the space of the controls. */
+void vis_panels(BareVec2 size, float top, float bottom, float side);
+/* The mouse buttons that are down on the picture. True: the last press was a drag, so it is not a click. */
+bool vis_mouse(bool left, bool right);
+bool vis_hovered(void), vis_typing(void), vis_has_keys(void), vis_has_panel(void);
+void vis_command(const char *word);  /* "script-message conqueror swarm <word>" */
+bool vis_drop(const char *path);     /* true: the file became a shape of Swarm */
 
 /* Sets one option (a key and a value of the file) and saves the file at once. The tab and the client message use
  * it. False for an unknown key or value. */

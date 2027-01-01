@@ -49,6 +49,9 @@ target_sources(ConquerorPlayer PRIVATE
     src/play/vis_export.c
 )
 target_link_libraries(ConquerorPlayer PRIVATE conq_play)
+if(TARGET conq_swarm)
+    target_link_libraries(conq_swarm PUBLIC conq_covers)     # runout.c
+endif()
 target_sources(Conqueror PRIVATE src/covergen_ui.c)
 
 foreach(name plist shuffle tagfind tagwrite covergen lyrics soundrule store ytcover toolfind taste acoustid soundid lyricfind)

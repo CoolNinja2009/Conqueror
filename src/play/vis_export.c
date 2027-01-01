@@ -67,6 +67,7 @@ bool vis_export_busy(void) { return E.worker != NULL; }
 bool vis_export_open(void) {
     if (E.worker || E.choosing) return false;
     if (!vis_active()) { kit_say("Turn on the visualizer in Options > Visualizer first."); return false; }
+    if (vis_options()->style == VIS_STYLE_SWARM) { kit_say("Export doesn't work with Swarm yet. Choose a different visualizer."); return false; }
     const char *problem = vis_feed_state_text();
     if (problem) { kit_say(problem); return false; }
     free(E.job);

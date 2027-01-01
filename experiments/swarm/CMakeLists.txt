@@ -30,7 +30,7 @@ add_library(swarm_shapes STATIC shapes.c shapes_math.c shapes_life.c shapes_thin
 target_link_libraries(swarm_shapes PUBLIC swarm_core)
 target_compile_options(swarm_shapes PRIVATE /wd4244 /wd4305)    # tables of float with whole numbers
 
-add_executable(swarm swarm.c swarm_gpu.c panel.c)
+add_executable(swarm swarm.c show.c swarm_gpu.c panel.c)
 set_target_properties(swarm PROPERTIES OUTPUT_NAME Swarm)
 target_link_libraries(swarm PRIVATE swarm_shapes swarm_core bare SDL3::SDL3-static)
 bare_add_shaders(swarm OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/generated/swarm_shaders.h SOURCES

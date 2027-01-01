@@ -295,7 +295,17 @@ static void default_bindings(void) {
         "< script-message conqueror previous\n"
         "NEXT script-message conqueror next\n"
         "PREV script-message conqueror previous\n"
-        "Ctrl+h script-message conqueror shuffle\n";
+        "Ctrl+h script-message conqueror shuffle\n"
+        "Alt+s script-message conqueror swarm settings\n"
+        "Alt+l script-message conqueror swarm shapes\n"
+        "Alt+m script-message conqueror swarm mode\n"
+        "Alt+h script-message conqueror swarm help\n"
+        "Alt+n script-message conqueror swarm next\n"
+        "Alt+b script-message conqueror swarm back\n"
+        "Alt+r script-message conqueror swarm new\n"
+        "Alt+a script-message conqueror swarm auto\n"
+        "Alt+c script-message conqueror swarm colors\n"
+        "Alt+z script-message conqueror swarm undo\n";
     int defaults = 1;   /* --no-input-default-bindings turns ours off too */
     if (M.mpv_get_property(P.mpv, "input-default-bindings", MPV_FORMAT_FLAG, &defaults) >= 0 && !defaults) return;
     mpv_cmd4("define-section", "conqueror", section, "default");

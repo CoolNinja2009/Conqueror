@@ -130,6 +130,7 @@ static bool grid_of(const VisOpts *o, BareVec2 s, Grid *g) {
 }
 
 int vis_draw_bands(const VisOpts *opt, BareVec2 size) {
+    if (opt->style == VIS_STYLE_SWARM) return 64;
     if (opt->style == VIS_STYLE_CUSTOM) return 64;   /* vis_script_bands has the number of a file */
     if (opt->style == VIS_STYLE_PARTICLES && vis_particles_available()) return 64;   /* the ring: 64 for each half */
     if (opt->style == VIS_STYLE_PHONK && vis_phonk_available()) return 64;

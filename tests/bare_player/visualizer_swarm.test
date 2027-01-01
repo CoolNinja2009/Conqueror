@@ -1,0 +1,42 @@
+# open: Music
+# args: --playlist-start=0
+# gpu: yes
+# size: 1280x900
+# state: player-visualiser.conf=style=ascii
+# file: player-visualiser.conf has style=swarm
+# file: player-visualiser.conf has swarm-mode=mild
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+click button "Swarm"
+click radio "Intense"
+expect text "Swarm  ·  Intense"
+wait 2
+shot "visualizer_swarm.png"
+click button "Settings of Swarm"
+expect #swarm_settings
+expect button "Surprise me"
+wait 1
+shot "visualizer_swarm_settings.png"
+click #swarm_set_find
+type "trail"
+wait 1
+shot "visualizer_swarm_find.png"
+key escape
+wait 1
+click #settings
+click tab "Visualizer"
+click button "Shapes of Swarm"
+type "cat"
+wait 1
+shot "visualizer_swarm_shapes.png"
+key escape
+wait 1
+click #settings
+click tab "Visualizer"
+click radio "Mild"
+expect text "Swarm  ·  Mild"
+click #settings
+right-click #root
+click menu-item "Export"
+expect text "EXPORT MP4" count 0

@@ -5,7 +5,7 @@
 Without scripts, all of tests/bare_player/ run, at the same time. Made-up songs, videos and subtitles are made once with ffmpeg. The first
 line of a script tells what the player opens: "# open: Music" (a path below the media folder), or "# open:" for nothing. "# args: ..." adds
 options of mpv. "# sound: yes" gives the player a key for the false AcoustID. "# youtube: yes" lets tests/ytdlp_stub.c answer in the place of yt-dlp (UPLOADS below). "# pictures: yes" gives the visualiser two built-in pictures; without it, there are none. "# webp: yes" puts the tall picture stone.webp into the state folder. "# state: <name>=<text>" puts a file into the state folder ("|" is a line break, "{many}" is 3,000 songs). "# later: <file> has <words> => <other file>=<text>" writes a file when the player saved these words. Pictures of "shot" go to
-<build folder>/bare-player. "# export: yes" adds a 0.5-second tone and checks the exported MP4 on Windows. "# video: 1080x1920" also checks its size, at 60 frames a second.
+<build folder>/bare-player. "# gpu: yes" draws with the graphics card, for a visualiser with compute shaders. "# export: yes" adds a 0.5-second tone and checks the exported MP4 on Windows. "# video: 1080x1920" also checks its size, at 60 frames a second.
 """
 import os, re, shutil, subprocess, sys, tempfile, glob
 import base64, http.server, json, threading, urllib.parse
@@ -291,7 +291,7 @@ def main():
             done = threading.Event()
             for s in head.get('later', []):
                 threading.Thread(target=write_later, args=(state, s, done), daemon=True).start()
-            r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], '--', *args, '--', *opened], cwd=shots, env=env,
+            r = subprocess.run([bare, 'test', app, own, '--timeout', '50', '--size', head.get('size', ['1100x700'])[0], *(['--gpu'] if 'gpu' in head else []), '--', *args, '--', *opened], cwd=shots, env=env,
                                capture_output=True, text=True, encoding='utf-8', errors='replace')
             done.set()
             log = r.stdout + r.stderr

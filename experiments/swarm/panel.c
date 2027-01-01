@@ -36,7 +36,7 @@ static struct {
     unsigned luck;
 } U;
 static struct {
-    bool open, held, section[SETTING_GROUPS + 2];      /* held: a mouse button is down on the panel */
+    bool open, held, hovered, guest, section[SETTING_GROUPS + 2];      /* held: a mouse button is down on the panel */
     char find[64], name[NAME], words[100], sure[NAME];
     const char *tip;
 } P = { .section = { true } };
@@ -247,7 +247,7 @@ static void add_line(const char *words) {
     char *old = SDL_LoadFile(path, &size), *all = malloc(size + strlen(words) + 4);
     if (all) {
         snprintf(all, size + strlen(words) + 4, "%s%s%s\n", old ? old : "", size && old[size - 1] != '\n' ? "\n" : "", words);
-        say(U.folder[0] && write_text(path, all) ? "The words are a shape now. They are in My shapes (L)." : "Swarm can't save the words.");
+        say(U.folder[0] && write_text(path, all) ? "The words are a shape now. They are in the list of shapes." : "Swarm can't save the words.");
     }
     SDL_free(old);
     free(all);
@@ -317,7 +317,7 @@ void user_set_star(const char *name, bool on) {
 
 void panel_show(bool open) { P.open = open; if (!open) bare_focus(0); }
 bool panel_open(void) { return P.open; }
-bool panel_has_text(void) { BareId f = bare_focused(); return P.open && f && (f == BARE_ID("set-find") || f == BARE_ID("preset-name") || f == BARE_ID("own-words")); }
+bool panel_has_text(void) { BareId f = bare_focused(); return P.open && f && (f == BARE_ID("swarm_set_find") || f == BARE_ID("swarm_preset_name") || f == BARE_ID("swarm_own_words")); }
 bool panel_has_keys(void) { return P.open && bare_focused() != 0; }
 
 static bool has(const char *text, const char *find) {
@@ -325,7 +325,7 @@ static bool has(const char *text, const char *find) {
     for (; *text; text++) if (!SDL_strncasecmp(text, find, n)) return true;
     return !n;
 }
-static bool matches(int i) { return has(SETTING[i].label, P.find) || has(SETTING[i].help, P.find) || has(SETTING[i].name, P.find) || (has("colour color hue", P.find) && (SETTING[i].group == G_COLORS || SETTING[i].group == G_OWN_COLORS)) || has(SETTING_GROUP_NAMES[SETTING[i].group], P.find); }
+static bool matches(int i) { return !(P.guest && setting_at(&SET, i) == &SET.volume) && (has(SETTING[i].label, P.find) || has(SETTING[i].help, P.find) || has(SETTING[i].name, P.find) || (has("colour color hue", P.find) && (SETTING[i].group == G_COLORS || SETTING[i].group == G_OWN_COLORS)) || has(SETTING_GROUP_NAMES[SETTING[i].group], P.find)); }
 
 /* Ranges that are much wider above the start value get more room for small values. */
 static float bend_of(const SettingInfo *d) { return d->lo >= 0 && d->start > d->lo && (d->start - d->lo) / (d->hi - d->lo) < 0.18f ? 2.4f : 1; }
@@ -336,17 +336,17 @@ static void setting_row(int i) {
     char text[64];
     bool changed = fabsf(*v - d->start) > 0.0005f * (d->hi - d->lo);
     setting_text(i, *v, text, sizeof text);
-    bare_column(.id = BARE_IDI("row", i), .width = BARE_GROW, .pad = { 5, 6, 5, 6 }, .gap = 2, .radius = 8, .hover = { .color = BARE_RGBA(255, 255, 255, 12) }) {
+    bare_column(.id = BARE_IDI("swarm_row", i), .width = BARE_GROW, .pad = { 5, 6, 5, 6 }, .gap = 2, .radius = 8, .hover = { .color = BARE_RGBA(255, 255, 255, 12) }) {
         BareState row = bare_this();
         if (row.hovered && d->kind != K_CHOICE && d->help[0]) P.tip = d->help;
         if (d->kind == K_SWITCH) {
             bool on = *v > 0.5f;
-            if (bare_checkbox(d->label, &on, .id = BARE_IDI("switch", i))) *v = on ? 1.0f : 0.0f;
+            if (bare_checkbox(d->label, &on, .id = BARE_IDI("swarm_switch", i))) *v = on ? 1.0f : 0.0f;
         } else {
             bare_row(.width = BARE_GROW, .height = 20, .gap = 8, .align = BARE_CENTER) {
                 bare_text(d->label, .size = 13.5f, .color = LIT, .nowrap = true);
                 bare_box(.width = BARE_GROW, .height = 1);
-                if (changed) bare_row(.id = BARE_IDI("reset", i), .pad = { 2, 6, 2, 6 }, .radius = 6, .cursor = BARE_CURSOR_HAND, .hover = { .color = BARE_RGBA(255, 255, 255, 30) }) {
+                if (changed) bare_row(.id = BARE_IDI("swarm_reset", i), .pad = { 2, 6, 2, 6 }, .radius = 6, .cursor = BARE_CURSOR_HAND, .hover = { .color = BARE_RGBA(255, 255, 255, 30) }) {
                     if (bare_this().clicked) *v = d->start;
                     bare_text("Reset", .size = 11.5f, .color = DIM);
                 }
@@ -361,7 +361,7 @@ static void setting_row(int i) {
                             if (used > 0 && used + w > WIDTH - 50) break;
                             used += w + 4;
                             bool is = (int)(*v + 0.5f) == c;
-                            bare_row(.id = BARE_IDI("choice", i * 16 + c), .height = 25, .pad = { 0, 9, 0, 9 }, .align = BARE_CENTER, .radius = 8, .cursor = BARE_CURSOR_HAND, .focusable = true, .label = one,
+                            bare_row(.id = BARE_IDI("swarm_choice", i * 16 + c), .height = 25, .pad = { 0, 9, 0, 9 }, .align = BARE_CENTER, .radius = 8, .cursor = BARE_CURSOR_HAND, .focusable = true, .label = one,
                                      .color = is ? BARE_RGBA(255, 255, 255, 225) : BARE_RGBA(255, 255, 255, 22), .hover = { .color = is ? BARE_RGBA(255, 255, 255, 240) : BARE_RGBA(255, 255, 255, 46) },
                                      .focus = { .border_color = BARE_RGBA(255, 255, 255, 200) }, .border = 1) {
                                 BareState s = bare_this();
@@ -373,7 +373,7 @@ static void setting_row(int i) {
                 }
             } else {
                 float bend = bend_of(d), range = d->hi - d->lo, at = powf((*v - d->lo) / range, 1 / bend), home = powf((d->start - d->lo) / range, 1 / bend);
-                if (bare_slider(&at, 0, 1, .id = BARE_IDI("slider", i), .label = d->label, .width = BARE_GROW)) {
+                if (bare_slider(&at, 0, 1, .id = BARE_IDI("swarm_slider", i), .label = d->label, .width = BARE_GROW)) {
                     if (fabsf(at - home) < 0.012f && P.held) at = home;
                     *v = d->lo + range * powf(at, bend);
                 }
@@ -382,7 +382,7 @@ static void setting_row(int i) {
     }
 }
 static bool head(int s, const char *name, bool open, int changed) {
-    bare_row(.id = BARE_IDI("section", s), .width = BARE_GROW, .height = 34, .pad = { 0, 8, 0, 8 }, .gap = 8, .align = BARE_CENTER, .radius = 8, .cursor = BARE_CURSOR_HAND, .focusable = true, .label = name,
+    bare_row(.id = BARE_IDI("swarm_section", s), .width = BARE_GROW, .height = 34, .pad = { 0, 8, 0, 8 }, .gap = 8, .align = BARE_CENTER, .radius = 8, .cursor = BARE_CURSOR_HAND, .focusable = true, .label = name,
              .hover = { .color = BARE_RGBA(255, 255, 255, 16) }, .focus = { .border_color = BARE_RGBA(255, 255, 255, 160) }, .border = 1) {
         BareState st = bare_this();
         if (st.clicked || (st.focused && (bare_key_pressed(BARE_KEY_SPACE) || bare_key_pressed(BARE_KEY_ENTER)))) P.section[s] = !P.section[s];
@@ -399,14 +399,14 @@ static bool wide_button(const char *label, bool on) {
 
 static void presets(void) {
     bare_row(.width = BARE_GROW, .gap = 6, .pad = { 4, 6, 4, 6 }) {
-        BareState f = bare_input(P.name, sizeof P.name, .id = BARE_ID("preset-name"), .placeholder = "Name of a new preset", .width = BARE_GROW);
-        if ((bare_button("Save", .id = BARE_ID("preset-save")).clicked || f.submitted) && P.name[0]) save_preset(P.name), P.name[0] = 0, bare_focus(0);
+        BareState f = bare_input(P.name, sizeof P.name, .id = BARE_ID("swarm_preset_name"), .placeholder = "Name of a new preset", .width = BARE_GROW);
+        if ((bare_button("Save", .id = BARE_ID("swarm_preset_save")).clicked || f.submitted) && P.name[0]) save_preset(P.name), P.name[0] = 0, bare_focus(0);
     }
     for (int i = 0; i < U.npreset; i++)
-        bare_row(.id = BARE_IDI("preset-row", i), .width = BARE_GROW, .gap = 6, .pad = { 0, 6, 0, 6 }, .align = BARE_CENTER) {
-            if (bare_list_item(U.preset[i], false, .id = BARE_IDI("preset", i), .height = 30, .width = BARE_GROW).clicked) use_preset(U.preset[i]);
+        bare_row(.id = BARE_IDI("swarm_preset_row", i), .width = BARE_GROW, .gap = 6, .pad = { 0, 6, 0, 6 }, .align = BARE_CENTER) {
+            if (bare_list_item(U.preset[i], false, .id = BARE_IDI("swarm_preset", i), .height = 30, .width = BARE_GROW).clicked) use_preset(U.preset[i]);
             bool sure = !strcmp(P.sure, U.preset[i]);
-            if (bare_button(sure ? "Delete it?" : "Delete", .id = BARE_IDI("preset-delete", i), .height = 26).clicked) {
+            if (bare_button(sure ? "Delete it?" : "Delete", .id = BARE_IDI("swarm_preset_delete", i), .height = 26).clicked) {
                 if (!sure) snprintf(P.sure, sizeof P.sure, "%s", U.preset[i]);
                 else { SDL_RemovePath(path_of("presets/", U.preset[i], ".txt")), P.sure[0] = 0; find_presets(); break; }
             }
@@ -427,8 +427,8 @@ static void presets(void) {
 }
 static void own_shapes(void) {
     bare_row(.width = BARE_GROW, .gap = 6, .pad = { 4, 6, 4, 6 }) {
-        BareState f = bare_input(P.words, sizeof P.words, .id = BARE_ID("own-words"), .placeholder = "Words that become a shape", .width = BARE_GROW);
-        if ((bare_button("Add", .id = BARE_ID("words-add")).clicked || f.submitted) && P.words[0]) add_line(P.words), P.words[0] = 0, bare_focus(0);
+        BareState f = bare_input(P.words, sizeof P.words, .id = BARE_ID("swarm_own_words"), .placeholder = "Words that become a shape", .width = BARE_GROW);
+        if ((bare_button("Add", .id = BARE_ID("swarm_words_add")).clicked || f.submitted) && P.words[0]) add_line(P.words), P.words[0] = 0, bare_focus(0);
     }
     bare_column(.width = BARE_GROW, .pad = { 2, 6, 6, 6 }, .gap = 6) {
         bare_text("Drop a 3D model (OBJ, STL), a picture (PNG, JPG) or points (XYZ, CSV) on the window.", .size = 12.5f, .color = DIM);
@@ -443,18 +443,20 @@ static void own_shapes(void) {
         bare_text("Groups that the song uses", .size = 12.5f, .color = DIM);
         for (int g = -1, a, n; g < shapes_groups(); g++) {
             bool on = !U.off[g + 1];
-            if (bare_checkbox(g < 0 ? "Swarm" : shapes_group(g, &a, &n), &on, .id = BARE_IDI("use-group", g + 1))) U.off[g + 1] = !on, U.marks_changed = true, U.version++;
+            if (bare_checkbox(g < 0 ? "Swarm" : shapes_group(g, &a, &n), &on, .id = BARE_IDI("swarm_use_group", g + 1))) U.off[g + 1] = !on, U.marks_changed = true, U.version++;
         }
     }
 }
 
-void panel(BareVec2 w) {
+bool panel_hovered(void) { return P.open && P.hovered; }
+
+void panel(BareVec2 w, float top, bool alone) {
     bool was = P.held;
-    P.tip = NULL, P.held = false;
+    P.tip = NULL, P.held = P.hovered = false, P.guest = !alone;
     if (!P.open) return;
-    bare_column(.id = BARE_ID("settings"), .position = BARE_ABSOLUTE, .x = w.x - WIDTH - 16, .y = 16, .width = WIDTH, .height = w.y - 32, .pad = { 12, 10, 10, 10 }, .gap = 8, .radius = 14,
+    bare_column(.id = BARE_ID("swarm_settings"), .position = BARE_ABSOLUTE, .x = w.x - WIDTH - 16, .y = 16 + top, .width = WIDTH, .height = w.y - 32, .pad = { 12, 10, 10, 10 }, .gap = 8, .radius = 14,
                 .color = BARE_RGBA(12, 12, 16, 228)) {
-        P.held = bare_this().pressed;
+        P.held = bare_this().pressed, P.hovered = bare_this().hovered;
         int mode = settings_mode_of(&SET);
         bare_row(.width = BARE_GROW, .gap = 6) {
             if (wide_button("Mild", mode == MODE_MILD)) settings_mode(&SET, MODE_MILD);
@@ -469,8 +471,8 @@ void panel(BareVec2 w) {
                 settle(true);
             }
         }
-        if (bare_input(P.find, sizeof P.find, .id = BARE_ID("set-find"), .placeholder = bare_fmt("Search %d settings", SETTING_COUNT), .width = BARE_GROW).changed) bare_scroll_to(BARE_ID("set-list"), -1, 0, true);
-        bare_column(.id = BARE_ID("set-list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 2, .pad = { 0, 8, 0, 0 }) {
+        if (bare_input(P.find, sizeof P.find, .id = BARE_ID("swarm_set_find"), .placeholder = bare_fmt("Search %d settings", SETTING_COUNT), .width = BARE_GROW).changed) bare_scroll_to(BARE_ID("swarm_set_list"), -1, 0, true);
+        bare_column(.id = BARE_ID("swarm_set_list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y, .gap = 2, .pad = { 0, 8, 0, 0 }) {
             int shown = 0;
             if (!P.find[0]) {
                 if (head(SETTING_GROUPS, "Presets", P.section[SETTING_GROUPS], 0)) presets();
@@ -485,7 +487,7 @@ void panel(BareVec2 w) {
             }
             if (P.find[0] && !shown) bare_text("No setting has this name.", .size = 14, .color = DIM);
         }
-        bare_row(.width = BARE_GROW, .height = 18, .pad = { 0, 6, 0, 6 }, .align = BARE_CENTER) { bare_text(P.tip ? P.tip : "S closes this panel. Ctrl+Z goes back.", .size = 12, .color = DIM, .nowrap = true); }
+        bare_row(.width = BARE_GROW, .height = 18, .pad = { 0, 6, 0, 6 }, .align = BARE_CENTER) { bare_text(P.tip ? P.tip : alone ? "S closes this panel. Ctrl+Z goes back." : "Alt+S closes this panel. Alt+Z goes back.", .size = 12, .color = DIM, .nowrap = true); }
     }
     /* A click does not keep the keyboard: the keys of Swarm go on. */
     if (was && !P.held && !panel_has_text()) bare_focus(0);

@@ -1,6 +1,15 @@
 # Swarm
 
-Swarm is a test program: a music visualizer with up to four million particles in 3D. It is not a part of Conqueror or of Conqueror Player. Its build is its own, and the setup program does not have it.
+Swarm is a music visualizer with up to four million particles in 3D. Two programs show it:
+
+- Conqueror Player (Windows): Options > Visualizer > Swarm. `cmake/vis.cmake` compiles the files of this folder into the player, and `src/play/vis_swarm.c` connects them.
+- `Swarm.exe`, a small test program with its own build. The setup program does not have it.
+
+Both use `show.c`, and both use the settings, presets and shapes in `%APPDATA%\Conqueror\Swarm`.
+
+In the player, the keys have Alt: Alt+S opens the settings, Alt+L lists the shapes, Alt+M changes between Mild and Intense, and Alt+H shows all keys. The wheel changes the volume, so the picture has no zoom there. A file of more than 30 minutes and a stream have no map of the song: the swarm reacts to the sound, without the explosions. Export does not work with Swarm yet.
+
+The rest of this page is about the test program.
 
 ## How it works
 

@@ -15,7 +15,7 @@
 /* Each enum option is an int in VisOpts. */
 typedef char vis_enum_is_int[sizeof(VisStyle) == sizeof(int) ? 1 : -1];
 
-static const char *const STYLE[] = { "ascii", "particles", "phonk", "custom", "off", NULL };
+static const char *const STYLE[] = { "ascii", "particles", "phonk", "custom", "swarm", "off", NULL };
 static const char *const SENS[] = { "auto", "low", "normal", "high", NULL };
 static const char *const YESNO[] = { "yes", "no", NULL };
 static const char *const LAYOUT[] = { "symmetric", "linear", "ring", NULL };
@@ -31,6 +31,7 @@ static const char *const BASS[] = { "normal", "low", "high", NULL };
 #define X(id, key, label) key,
 static const char *const PHLOOK[] = { VIS_LOOKS(X) NULL };
 #undef X
+static const char *const SWMODE[] = { "intense", "mild", NULL };
 static const char *const NOYES[] = { "no", "yes", NULL };
 static const char *const PHCOL[] = { "look", "cover", "gold", "red", "green", "blue", "violet", "white", NULL };
 static const char *const PHSIZE[] = { "normal", "large", "largest", NULL };
@@ -63,6 +64,7 @@ static const Key KEYS[] = {
     E("particles-ring", RING, particles_ring),
     E("particles-bass", BASS, particles_bass),
     B("particles-shake", particles_shake),
+    E("swarm-mode", SWMODE, swarm_mode),
     E("phonk-look", PHLOOK, phonk_look),
     E("phonk-colour", PHCOL, phonk_colour),
     E("phonk-centre", PHCEN, phonk_centre),

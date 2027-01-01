@@ -25,6 +25,7 @@
 #include "vis_face.h"
 #include "vis_feed.h"
 #include "vis_list.h"
+#include "vis_swarm.h"
 #include "../plat/plat.h"
 
 #define FILE_CAP VIS_FILE_CAP
@@ -111,7 +112,7 @@ bool vis_set_option(const char *key, const char *value) {
 }
 
 void vis_turn(bool on) {
-    static const char *const names[] = { "ascii", "particles", "phonk", "custom" };
+    static const char *const names[] = { "ascii", "particles", "phonk", "custom", "swarm" };
     if (!on) {
         vis_list_remember(V.opt.style < VIS_STYLE_OFF ? names[V.opt.style] : "");
         vis_set_option("style", "off");
@@ -620,6 +621,7 @@ void vis_shutdown(void) {
     V.feed = NULL;
     free_cover();
     vis_draw_free();
+    vis_swarm_free();
     vis_list_free();
     if (V.stats) fclose(V.stats);
     V.stats = NULL;
@@ -653,6 +655,29 @@ static void fit_step(void) {
     win_fit_video();
 }
 
+/* Swarm reads the whole song for its map. */
+static void swarm_song(void) {
+    static int id;
+    static int64_t aid;
+    if (!V.feed_open || (vis_swarm_has_song() && id == V.feed_id && aid == V.feed_aid)) return;
+    id = V.feed_id, aid = V.feed_aid;
+    char title[300], all[640];
+    const PlistItem *song = queue_now();
+    if (song) queue_title(song, title, sizeof title);
+    snprintf(all, sizeof all, "%s%s%s", song && song->artist ? song->artist : "", song && song->artist && song->artist[0] ? " - " : "", song ? title : P.title);
+    vis_swarm_song(V.feed_local ? V.file : NULL, V.stream, all);
+}
+
+static bool swarm_shows(void) { return V.active && V.opt.style == VIS_STYLE_SWARM && vis_swarm_has_song(); }
+void vis_panels(BareVec2 size, float top, float bottom, float side) { if (swarm_shows()) vis_swarm_panels(size, top, bottom, side); }
+bool vis_mouse(bool left, bool right) { return swarm_shows() && vis_swarm_mouse(left, right); }
+bool vis_hovered(void) { return swarm_shows() && vis_swarm_hovered(); }
+bool vis_typing(void) { return swarm_shows() && vis_swarm_typing(); }
+bool vis_has_keys(void) { return swarm_shows() && vis_swarm_has_keys(); }
+bool vis_has_panel(void) { return swarm_shows() && vis_swarm_has_panel(); }
+void vis_command(const char *word) { if (swarm_shows()) vis_swarm_command(word); }
+bool vis_drop(const char *path) { return swarm_shows() && vis_swarm_drop(path); }
+
 void vis_view(BareVec2 size) {
     update();
     online_step();
@@ -670,9 +695,12 @@ void vis_view(BareVec2 size) {
     bool shown = plat_playwin_shown(), custom = V.opt.style == VIS_STYLE_CUSTOM;
     if (custom) vis_list_step();
     VisScript *script = custom ? vis_list_script() : NULL;
+    bool swarm = V.opt.style == VIS_STYLE_SWARM && vis_swarm_built();
+    if (!swarm) vis_swarm_free();
     vis_feed_pause(V.feed, !shown);
     if (V.load_id > 0 && (!V.feed_open || V.feed_id != V.load_id || V.feed_aid != selected_audio())) open_feed();
     cover_step();
+    if (swarm) swarm_song();
 
     /* 1. the clock */
     bool paused = P.pause || P.eof;
@@ -717,6 +745,9 @@ void vis_view(BareVec2 size) {
         }
         if (!shown) {
             /* Nothing shows: draw nothing, so that no element changes and asks for more frames. */
+        } else if (swarm) {
+            vis_swarm_cover(V.cover, V.rgba, V.width, V.height, V.cover_id * 2 + V.generated);
+            vis_swarm_draw(size, dt, pos, paused, V.real > 0 ? V.samples : NULL);
         } else if (V.opt.style == VIS_STYLE_PARTICLES) {
             if (!f.cover_image && V.cover_failed && P.path[0]) f.cover_image = bare_picture(P.path, .poster = true);
             vis_particles_draw(&f);
@@ -738,6 +769,7 @@ void vis_view(BareVec2 size) {
     /* 4. frames only while the picture moves and the window shows */
     if (!shown) bare_continuous(false);
     else if (!paused) bare_continuous(true);
+    else if (swarm && V.opt.idle && V.animations && t - V.paused_at < 600 && vis_swarm_moves()) bare_continuous(true);
     else if (idle) { bare_continuous(false); bare_wake_in(1.0f / 30.0f); }
     else if (top > 0.002f) bare_continuous(true);
     else {
