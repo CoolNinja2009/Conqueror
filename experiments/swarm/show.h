@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include "bare.h"
+#include "panel.h"
 #include "song.h"
 #include "../../src/plat/plat.h"
 
@@ -38,6 +39,15 @@ typedef struct ShowIn {
  * song goes, with the new one or NULL; the thread of the sound must not use the old one after it. */
 void show_start(const PlatChar *folder, bool alone, void (*changed)(const Song *s));
 void show_end(void);
+
+/* The show as it is now, for a video of the whole song that another process makes. */
+typedef struct ShowCopy {
+    char settings[USER_TEXT], folder[USER_PATH], title[SHOW_NAME], form[100];      /* form: what the user selected, or "" */
+    unsigned seed;
+    float yaw, pitch, far;
+} ShowCopy;
+bool show_copy(ShowCopy *out);
+void show_start_copy(const ShowCopy *in);   /* in the place of show_start. Then show_open. It writes no files */
 
 /* stream: the number of the stream in the file, or -1. title: NULL for the name of the file. path NULL: no file. */
 void show_open(const PlatChar *path, int stream, const char *title);

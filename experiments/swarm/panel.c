@@ -14,7 +14,7 @@
 #include "shapes_own.h"
 #include "swarm.h"
 
-enum { STARS = 1024, NAME = 80, PRESETS = 200, UNDO = 40, PATH = 1200, TEXT = 131072, WIDTH = 344 };
+enum { STARS = 1024, NAME = 80, PRESETS = 200, UNDO = 40, PATH = USER_PATH, TEXT = USER_TEXT, WIDTH = 344 };
 static const float WAIT = 0.7f;                  /* seconds without a change before it goes to the file */
 
 Settings SET;
@@ -33,6 +33,7 @@ static struct {
     int npreset;
     Uint64 seen;                                 /* what the folder of shapes had */
     bool again;                                  /* read the shapes again */
+    bool frozen;                                 /* user_start_copy: no file changes, and none is read again */
     unsigned luck;
 } U;
 static struct {
@@ -88,6 +89,7 @@ static bool take_text(const char *text, bool look_only) {
 }
 /* The change is complete: it goes to the list of Undo and to the file. */
 static void settle(bool remember) {
+    if (U.frozen) return;
     if (!memcmp(&SET, &U.kept, sizeof SET) && !U.marks_changed) return;
     if (remember && memcmp(&SET, &U.kept, sizeof SET)) {
         if (U.nundo == UNDO) memmove(U.undo, U.undo + 1, sizeof U.undo - sizeof U.undo[0]), U.nundo--;
@@ -275,6 +277,7 @@ void user_start(const char *folder) {
     U.marks_changed = U.folder[0] && !U.written;                   /* the first start makes the file */
 }
 bool user_frame(float dt) {
+    if (U.frozen) return false;
     U.message_for -= dt, U.look -= dt;
     if (memcmp(&SET, &U.kept, sizeof SET) || U.marks_changed) {
         static Settings last;
@@ -297,6 +300,20 @@ bool user_frame(float dt) {
         SDL_free(text);
     }
     return find_shapes();
+}
+bool user_copy(char *text, char *folder) {
+    char *all = all_text();
+    bool ok = all && strlen(all) < USER_TEXT - 1;
+    if (ok) snprintf(text, USER_TEXT, "%s", all), snprintf(folder, USER_PATH, "%s", U.folder);
+    free(all);
+    return ok;
+}
+void user_start_copy(const char *text, const char *folder) {
+    settings_start(&SET);
+    take_text(text, false);
+    snprintf(U.folder, sizeof U.folder, "%s", folder);
+    if (U.folder[0]) find_shapes();
+    U.kept = SET, U.frozen = true;
 }
 void user_end(void) { settle(false), own_clear(); }
 

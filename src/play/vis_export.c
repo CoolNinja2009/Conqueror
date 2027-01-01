@@ -67,7 +67,6 @@ bool vis_export_busy(void) { return E.worker != NULL; }
 bool vis_export_open(void) {
     if (E.worker || E.choosing) return false;
     if (!vis_active()) { kit_say("Turn on the visualizer in Options > Visualizer first."); return false; }
-    if (vis_options()->style == VIS_STYLE_SWARM) { kit_say("Export doesn't work with Swarm yet. Choose a different visualizer."); return false; }
     const char *problem = vis_feed_state_text();
     if (problem) { kit_say(problem); return false; }
     free(E.job);
@@ -272,7 +271,7 @@ static int choose_codec(const wchar_t *exe, const char *available, const Quality
         n += video_args(c, trial + n, filter, bitrate, NULL);
         trial[n++] = L"-f"; trial[n++] = L"null"; trial[n++] = L"-";
         RunOut result = { 0 };
-        bool ok = run_output(trial, n, 4096, 5000, NULL, NULL, &result) == RUN_ENDED && result.code == 0;
+        bool ok = run_output_soon(trial, n, 4096, 5000, NULL, NULL, &result) == RUN_ENDED && result.code == 0;
         free(result.text);
         if (ok) return i;
     }
@@ -285,7 +284,7 @@ static bool start_encoder(Encoder *e, int w, int h, bool bgra) {
     if (!vis_find_ffmpeg(exe, VIS_FILE_CAP)) return false;
     const wchar_t *probe[] = { exe, L"-hide_banner", L"-encoders" };
     RunOut r = { 0 };
-    run_output(probe, 3, 128 * 1024, 10000, NULL, NULL, &r);
+    run_output_soon(probe, 3, 128 * 1024, 10000, NULL, NULL, &r);
     bool openh264 = r.text && strstr(r.text, " libopenh264 ");
     const Quality *q = &qualities[e->job->quality];
     swprintf(size, 32, L"%dx%d", w, h);
@@ -323,7 +322,7 @@ static bool start_encoder(Encoder *e, int w, int h, bool bgra) {
     PlatFile *err = plat_file_open(L"NUL", PLAT_OPEN_WRITE | PLAT_SHARE_ALL | PLAT_OPEN_INHERIT);
     if (err) {
         PlatProcSpec spec = { .exe = exe, .cmdline = cmd, .std_in = input, .std_out = e->output, .std_err = err,
-            .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_LOW_PRIORITY | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT };
+            .flags = PLAT_PROC_NO_WINDOW | (id ? 0 : PLAT_PROC_LOW_PRIORITY) | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT };
         bool failed;
         e->proc = plat_launch_helper(&spec, &failed);
     }
@@ -370,9 +369,14 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
         f.samples = samples;
         f.duration = j->duration;
     }
+    bool swarm = j->opt.style == VIS_STYLE_SWARM;
+    if (swarm) {
+        vis_swarm_video(&j->swarm, j->file, j->stream);
+        vis_swarm_cover(f.cover_image, j->rgba, j->width, j->height, 1);
+    }
     int result = 3, progress = 0;
     int64_t frame = 0;
-    uint64_t deadline = plat_ticks_ms() + 30000;
+    uint64_t deadline = plat_ticks_ms() + (swarm ? 130000 : 30000);       /* Swarm reads the whole song first */
     while (bare_frame()) {
         bare_continuous(true);
         if (frame && !enc->sent) { result = enc->hardware ? RETRY_CPU : 2; break; }
@@ -387,6 +391,11 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
                 if (plat_ticks_ms() >= deadline) break;
                 continue;
             }
+        }
+        if (swarm && vis_swarm_waits()) {
+            if (plat_ticks_ms() >= deadline) break;
+            plat_sleep(5);
+            continue;
         }
         double t = (double)frame / q->fps;
         vis_feed_set_time(feed, t);
@@ -405,6 +414,7 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
         bool drawn = true;
         bare_stack(.width = BARE_GROW, .height = BARE_GROW, .clip = true) {
             if (custom) drawn = vis_custom_draw(&f);
+            else if (swarm) drawn = vis_swarm_video_draw(f.size, f.dt, t, samples);
             else if (j->opt.style == VIS_STYLE_PHONK) vis_phonk_draw(&f);
             else if (j->opt.style == VIS_STYLE_PARTICLES) vis_particles_draw(&f);
             else vis_ascii_draw(&f);
@@ -423,6 +433,7 @@ static int render(const VisExport *j, VisFeed *feed, PlatFile *status, Encoder *
         }
     }
     bare_window_frames(NULL, NULL);
+    vis_swarm_free();
     if (f.cover_image) bare_image_free(f.cover_image);
     vis_script_free(f.script);
     vis_draw_free();

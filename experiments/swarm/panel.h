@@ -14,6 +14,11 @@ void user_start(const char *folder);
 /* Once in each frame, before the settings are used: saves, reads changed files and finds own shapes. Returns true when the list of shapes changed. */
 bool user_frame(float dt);
 void user_end(void);
+/* For the export of the player: what user_start needs to do the same in another process. That process only reads the shapes. It writes nothing, and a
+ * change of the files does not change it. text has USER_TEXT bytes. */
+enum { USER_TEXT = 131072, USER_PATH = 1200 };
+bool user_copy(char *text, char *folder);
+void user_start_copy(const char *text, const char *folder);
 void user_undo(void);
 
 /* Which shapes the song may use. group: -1 for the nine first forms. */

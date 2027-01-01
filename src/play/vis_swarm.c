@@ -62,4 +62,15 @@ void vis_swarm_command(const char *word) {
     if (!strncmp(word, "open-", 5)) show_close(), show_close(), word += 5;      /* from the options: it opens also when it was open */
     for (size_t i = 0; i < sizeof WORDS / sizeof WORDS[0]; i++) if (!strcmp(word, WORDS[i].word)) show_key(WORDS[i].key);
 }
+bool vis_swarm_copy(VisSwarmCopy *out) { return W.on && show_copy(out); }
+void vis_swarm_video(const VisSwarmCopy *in, const PlatChar *file, int stream) {
+    show_start_copy(in);
+    W.on = true;
+    show_open(file, stream, in->title);
+}
+bool vis_swarm_waits(void) { return show_loading() && !show_ready(); }
+bool vis_swarm_video_draw(BareVec2 size, float dt, double t, const float *samples) {
+    ShowIn in = { .size = size, .dt = dt, .t = t, .silent = true, .samples = samples };
+    return show_frame(&in);
+}
 bool vis_swarm_drop(const char *path) { return show_drop(path); }

@@ -1,0 +1,15 @@
+# open: Pulse ü.wav
+# size: 1000x900
+# gpu: yes
+# export: yes
+# state: player-visualiser.conf=style=swarm|swarm-mode=intense|idle=no
+# state: Swarm/settings.txt=mode = intense|color_theme = 8|own1_hue = 120|own2_hue = 120|own3_hue = 120|own4_hue = 120|own1_full = 1|own2_full = 1|own3_full = 1|own4_full = 1|particles = 0
+expect image "Visualizer"
+right-click #root
+click menu-item "Export"
+expect text "Swarm  ·  Intense"
+answer-dialog "{state}/Green ü"
+click menu-item "720p"
+expect button "Cancel export"
+expect button "Cancel export" gone
+expect text "Video exported."

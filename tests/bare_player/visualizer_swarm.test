@@ -39,4 +39,5 @@ expect text "Swarm  ·  Mild"
 click #settings
 right-click #root
 click menu-item "Export"
-expect text "EXPORT MP4" count 0
+expect text "EXPORT MP4"
+expect text "Swarm  ·  Mild"

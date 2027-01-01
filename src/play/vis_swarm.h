@@ -10,7 +10,14 @@
 #include "../plat/plat.h"
 
 #ifdef CONQUEROR_SWARM
+#include "../../experiments/swarm/show.h"
+typedef ShowCopy VisSwarmCopy;
 static inline bool vis_swarm_built(void) { return true; }
+/* The export: the player makes the copy, and the hidden renderer starts from it. */
+bool vis_swarm_copy(VisSwarmCopy *out);
+void vis_swarm_video(const VisSwarmCopy *in, const PlatChar *file, int stream);
+bool vis_swarm_waits(void);          /* the map of the song is not complete: draw no frame */
+bool vis_swarm_video_draw(BareVec2 size, float dt, double t, const float *samples);
 void vis_swarm_free(void);           /* also when the user selects another style */
 void vis_swarm_song(const PlatChar *file, int stream, const char *title);   /* file NULL: a stream. It starts Swarm */
 bool vis_swarm_has_song(void);       /* Swarm runs */
@@ -23,7 +30,12 @@ bool vis_swarm_hovered(void), vis_swarm_typing(void), vis_swarm_has_keys(void), 
 void vis_swarm_command(const char *word);
 bool vis_swarm_drop(const char *path);
 #else
+typedef char VisSwarmCopy;
 static inline bool vis_swarm_built(void) { return false; }
+static inline bool vis_swarm_copy(VisSwarmCopy *out) { (void)out; return false; }
+static inline void vis_swarm_video(const VisSwarmCopy *in, const PlatChar *file, int stream) { (void)in, (void)file, (void)stream; }
+static inline bool vis_swarm_waits(void) { return false; }
+static inline bool vis_swarm_video_draw(BareVec2 size, float dt, double t, const float *samples) { (void)size, (void)dt, (void)t, (void)samples; return false; }
 static inline void vis_swarm_free(void) {}
 static inline void vis_swarm_song(const PlatChar *file, int stream, const char *title) { (void)file, (void)stream, (void)title; }
 static inline bool vis_swarm_has_song(void) { return false; }

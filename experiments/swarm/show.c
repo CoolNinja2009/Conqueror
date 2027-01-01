@@ -21,7 +21,7 @@ enum { MAX_BYTES = 900 * 1024 * 1024,             /* about 85 minutes */
 typedef struct Wish { PlatChar *path; int stream; char title[SHOW_NAME]; } Wish;
 
 static struct {
-    bool alone;
+    bool alone, video;            /* video: show_start_copy. Nobody is at the mouse */
     void (*changed)(const Song *s);
     Song *song, *loaded;
     PlatThread *loader;
@@ -104,7 +104,7 @@ static unsigned load_song(void *arg) {
         else title_of(path, s->title, sizeof s->title);
         RunOut out = { 0 }, pic = { 0 };
         const wchar_t *args[] = { exe, L"-v", L"error", L"-nostdin", L"-i", path, L"-map", map, L"-ac", S.alone ? L"2" : L"1", L"-ar", L"44100", L"-f", L"s16le", L"-" };
-        if (run_output(args, (int)(sizeof args / sizeof args[0]), S.alone ? MAX_BYTES : GUEST_BYTES, 120000, stopped, NULL, &out) != RUN_ENDED || out.size < 4 * VIS_RATE) {
+        if (run_output_soon(args, (int)(sizeof args / sizeof args[0]), S.alone ? MAX_BYTES : GUEST_BYTES, 120000, stopped, NULL, &out) != RUN_ENDED || out.size < 4 * VIS_RATE) {
             snprintf(s->error, sizeof s->error, "This file has no sound that Swarm can read.");
             free(out.text);
         } else {
@@ -465,6 +465,21 @@ void show_start(const PlatChar *folder, bool alone, void (*changed)(const Song *
     vis_analyser_reset(&S.an);
     vis_opts_defaults(&S.opt);
 }
+bool show_copy(ShowCopy *out) {
+    memset(out, 0, sizeof *out);
+    if (!user_copy(out->settings, out->folder)) return false;
+    snprintf(out->title, sizeof out->title, "%s", S.title);
+    if (S.form >= 0) snprintf(out->form, sizeof out->form, "%s", form_name(S.form));
+    out->seed = Show.seed, out->yaw = S.yaw, out->pitch = S.pitch, out->far = S.far;
+    return true;
+}
+void show_start_copy(const ShowCopy *in) {
+    user_start_copy(in->settings, in->folder);
+    vis_analyser_reset(&S.an);
+    vis_opts_defaults(&S.opt);
+    S.video = true, Show.seed = in->seed, S.yaw = in->yaw, S.pitch = in->pitch, S.far = in->far;
+    for (int i = form_count() - 1; in->form[0] && S.form < 0 && i >= 0; i--) if (!strcmp(form_name(i), in->form)) S.form = i;
+}
 void show_end(void) {
     plat_atomic_set(&S.stop, 1);
     if (S.loader) plat_thread_join(S.loader, 120000), plat_thread_free(S.loader), song_free(S.loaded);
@@ -614,7 +629,7 @@ bool show_frame(const ShowIn *in) {
     }
 
     /* The mouse: a drag turns the camera, the right button pulls the particles. */
-    BareVec2 m = bare_mouse();
+    BareVec2 m = S.video ? (BareVec2){ in->size.x / 2, in->size.y / 2 } : bare_mouse();
     bool down = in->pressed || in->right;
     if (down && !S.was_pressed) S.pressed_at = m, S.moved_far = false;
     if (down && fabsf(m.x - S.pressed_at.x) + fabsf(m.y - S.pressed_at.y) > 6) S.moved_far = true;

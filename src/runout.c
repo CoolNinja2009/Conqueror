@@ -21,7 +21,7 @@ static bool take(PlatFile *f, char *chunk, uint32_t room, uint32_t *got) {
     return !there || plat_file_read(f, chunk, there < room ? there : room, got);
 }
 
-RunEnd run_output(const wchar_t *const *args, int n, size_t max, uint32_t timeout_ms, bool (*stop)(void *ctx), void *ctx, RunOut *out) {
+static RunEnd run(const wchar_t *const *args, int n, bool soon, size_t max, uint32_t timeout_ms, bool (*stop)(void *ctx), void *ctx, RunOut *out) {
     *out = (RunOut){ 0 };
     int cap = 64, len = 0;
     for (int i = 0; i < n; i++) cap += (int)wcslen(args[i]) * 2 + 4;
@@ -34,7 +34,7 @@ RunEnd run_output(const wchar_t *const *args, int n, size_t max, uint32_t timeou
          (in = plat_file_open(PL("NUL"), PLAT_OPEN_READ | PLAT_SHARE_READ | PLAT_SHARE_WRITE | PLAT_OPEN_INHERIT)) != NULL;
     PlatProc *proc = NULL;
     if (ok) {
-        PlatProcSpec spec = { .exe = args[0], .cmdline = line, .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_LOW_PRIORITY | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
+        PlatProcSpec spec = { .exe = args[0], .cmdline = line, .flags = PLAT_PROC_NO_WINDOW | (soon ? 0 : PLAT_PROC_LOW_PRIORITY) | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
                               .std_in = in, .std_out = wr, .std_err = ewr };
         bool failed = false;
         proc = plat_launch_helper(&spec, &failed);
@@ -84,4 +84,11 @@ RunEnd run_output(const wchar_t *const *args, int n, size_t max, uint32_t timeou
     free(chunk);
     if (out->text) out->text[out->size] = 0;
     return end;
+}
+
+RunEnd run_output(const wchar_t *const *args, int n, size_t max, uint32_t timeout_ms, bool (*stop)(void *ctx), void *ctx, RunOut *out) {
+    return run(args, n, false, max, timeout_ms, stop, ctx, out);
+}
+RunEnd run_output_soon(const wchar_t *const *args, int n, size_t max, uint32_t timeout_ms, bool (*stop)(void *ctx), void *ctx, RunOut *out) {
+    return run(args, n, true, max, timeout_ms, stop, ctx, out);
 }

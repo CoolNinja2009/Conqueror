@@ -37,7 +37,7 @@ vec4 gas_at(sampler2D atlas, vec3 p) {
     float z = floor(g.z);
     vec2 in_tile = clamp(g.xy, 0.0, float(GRID) - 1.0) + 0.5, size = vec2(TILES * GRID);
     vec2 a = vec2(int(z) % TILES.x, int(z) / TILES.x) * float(GRID), b = vec2(int(z + 1.0) % TILES.x, int(z + 1.0) / TILES.x) * float(GRID);
-    return mix(textureLod(atlas, (a + in_tile) / size, 0.0), textureLod(atlas, (b + in_tile) / size, 0.0), g.z - z);
+    return (mix(textureLod(atlas, (a + in_tile) / size, 0.0), textureLod(atlas, (b + in_tile) / size, 0.0), g.z - z)) * (1.0 - smoothstep(0.70, 0.98, length(p) / WORLD));      // the light ends softly, not flat at a side of the grid
 }
 ivec3 cell_of(vec3 p) { return ivec3(floor((p / WORLD * 0.5 + 0.5) * float(GRID))); }
 uint cell_index(ivec3 c) { return uint((c.z * GRID + c.y) * GRID + c.x); }

@@ -549,6 +549,7 @@ bool vis_export_snapshot(VisExport *job) {
         job->script_len = (int)vis_list_copy(job->script, job->script_file, sizeof job->script_file, job->script_values);
         if (!job->script_len) return false;
     }
+    if (V.opt.style == VIS_STYLE_SWARM && !vis_swarm_copy(&job->swarm)) return false;
     if (V.rgba && V.cover_id == V.load_id) {
         job->width = V.width;
         job->height = V.height;

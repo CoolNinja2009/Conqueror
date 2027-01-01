@@ -39,7 +39,6 @@ right-click #big
 click menu-item "Export"
 answer-dialog "{state}/Green ü"
 click menu-item "720p"
-expect text "Preparing MP4" gone
-expect text "Loading the style"
-expect text "Loading the style" gone
+expect button "Cancel export"
+expect button "Cancel export" gone
 expect text "Video exported."

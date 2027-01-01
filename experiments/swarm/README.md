@@ -7,7 +7,7 @@ Swarm is a music visualizer with up to four million particles in 3D. Two program
 
 Both use `show.c`, and both use the settings, presets and shapes in `%APPDATA%\Conqueror\Swarm`.
 
-In the player, the keys have Alt: Alt+S opens the settings, Alt+L lists the shapes, Alt+M changes between Mild and Intense, and Alt+H shows all keys. The wheel changes the volume, so the picture has no zoom there. A file of more than 30 minutes and a stream have no map of the song: the swarm reacts to the sound, without the explosions. Export does not work with Swarm yet.
+In the player, the keys have Alt: Alt+S opens the settings, Alt+L lists the shapes, Alt+M changes between Mild and Intense, and Alt+H shows all keys. The wheel changes the volume, so the picture has no zoom there. A file of more than 30 minutes and a stream have no map of the song: the swarm reacts to the sound, without the explosions. Export makes an MP4 with the settings, shape, plan and camera of that moment. The hidden renderer reads the whole song first, and it writes no settings.
 
 The rest of this page is about the test program.
 
