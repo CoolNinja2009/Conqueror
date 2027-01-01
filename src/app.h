@@ -625,11 +625,12 @@ void app_replace_tabs(Tab *const *tabs, int n, int active, const PaneLayout *lay
  * window where it is released, or docks in the tab bar of another Conqueror window. */
 void ui_tabdock_bar(int pane, BareRect r);  /* each frame per tab bar, before its tabs */
 void ui_tabdock_tab(int i, BareState s);    /* each frame per folder tab, after the tab's row */
+bool ui_tabdock_shows_panes(void);          /* a drag of a tab shows the panes in place of the tool of the tab */
 bool ui_tabdock_keys(void);                 /* Esc stops the drag; true when it did */
 void ui_tabdock_overlay(void);              /* the dragged tab at the pointer, and a tab that arrived */
 void ui_tabdock_after_frame(void);          /* a drag that left the window goes on in the system's loop */
 /* the drop target (ui_dnd.c) passes tab drags here: x, y logical window pixels */
-uint32_t ui_tabdock_over(BareVec2 at);
+uint32_t ui_tabdock_over(BareVec2 at, bool ctrl);
 void ui_tabdock_leave(void);
 uint32_t ui_tabdock_drop(const char *token, BareVec2 at);
 

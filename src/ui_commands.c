@@ -636,7 +636,7 @@ static const CmdDef table[] = {
     /* the tools of a tab (ui_tools.c) */
     { UC_COMPARE, "compare", NULL, "Compare folders",
       "Compares two folders and shows what a sync would copy and delete. With one folder, compares it with the folder "
-      "of the tab. With no folder, compares the two panes of split view.", "", IC_VIEW, 0,
+      "of the tab. With no folder, compares this pane with the other pane.", "", IC_VIEW, 0,
       { FOLDER_OPT("folder"), FOLDER_OPT("other") }, 2 },
     { UC_DUPLICATES, "duplicates", NULL, "Find duplicate files",
       "Finds files with the same content in a folder and its subfolders. Without a folder, uses the folder "

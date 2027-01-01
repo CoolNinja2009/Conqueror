@@ -1501,7 +1501,7 @@ void tab_update(Tab *t) {
         }
     }
     /* only on screen: a background tab's list isn't laid out, so the scroll would be lost (a restored session) */
-    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && t == active_tab()) {
+    if (t->pending_scroll >= 0 && t->view_fit != VIEW_FIT_WAIT && t->snap.status != FS_LOADING && t->snap.sorted && !waiting && app_tab_shown(t) && !ui_full_view_shown()) {
 
         bare_scroll_to(tab_list_id(t), -1, t->pending_scroll, true);
         t->pending_scroll = -1;

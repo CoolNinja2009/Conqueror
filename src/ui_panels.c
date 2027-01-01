@@ -507,6 +507,7 @@ static void (*full_view(void))(void) {
     if (ui_coder_shown()) return ui_coder_workspace;         /* the Editor tab */
     if (ui_vedit_shown()) return ui_vedit_workspace;         /* the Video editor tab */
     if (ui_download_shown()) return ui_download_workspace;   /* the Downloads tab */
+    if (ui_tabdock_shows_panes()) return NULL;
     if (ui_tools_shown() && !ui_tools_map_shown()) return ui_tools_view;   /* a tool of the tab (Clean, compare, duplicates) */
     return NULL;
 }

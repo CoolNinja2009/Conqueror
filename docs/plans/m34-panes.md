@@ -59,8 +59,8 @@ the focus.
 
 ## Saved state (migration 21)
 
-- `session_tabs.pane` is the pane of a tab. `active` is 1 for the open tab of a pane and 2 for the one with the focus. The setting
-  `session.panes` is the layout. The job that writes the tabs also writes it.
+- `session_tabs.pane` is the pane of a tab. `active` is 1 for the open tab of a pane and 2 for the one with the focus. The table
+  `session_layout` has the layout. The job that writes the tabs also writes it.
 - `workspaces.panes` is the layout and `workspace_tabs.pane` and `is_open` belong to each tab.
 - A workspace of an older version has `split` and a tab at the position -1. It opens as two panes beside each other.
 - A damaged layout never loses a tab: the tab goes to the first pane.
@@ -71,4 +71,4 @@ the focus.
 2. The app uses the layout in place of `split` and `pane2`. All panes have a tab bar.
 3. The drops of tabs, the edges, the commands.
 4. The saved state.
-5. Hidden UI tests, captures, documents.
+5. Hidden UI tests (`tests/bare/panes_*.test`), captures, documents.

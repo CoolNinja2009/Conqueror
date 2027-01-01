@@ -15,7 +15,7 @@
 #define ROW_H 52
 
 static struct {
-    struct { uint32_t uid, nav; } seen[2];   /* the page of each pane in the last frame: a new one is an open of Home */
+    struct { uint32_t uid, nav; } seen[PANES_MAX];   /* the page of each pane in the last frame: a new one is an open of Home */
     uint32_t all_uid, all_nav;  /* this page shows all rows, also when the setting is off */
     int focus;                  /* more than 0: :repos waits for the first row to be drawn, then gives it the keys */
     double asked_at;            /* :repos asked for the list and no row came yet */

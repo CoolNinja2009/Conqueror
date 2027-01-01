@@ -2221,6 +2221,7 @@ bool ui_tools_keys(void) {
             }
             return ui_cmd(UC_MAP_ZOOM, active_tab());
         }
+        if (bare_key_down(BARE_KEY_ALT)) return false;   /* Alt and an arrow go through the history or open a pane */
         bool next = bare_key_pressed(BARE_KEY_RIGHT) || bare_key_pressed(BARE_KEY_DOWN);
         if (T.file_view) {
             if (T.matches && (next || bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_UP))) {

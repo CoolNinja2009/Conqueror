@@ -51,6 +51,8 @@ static struct {
     uint32_t uid;           /* the tab (0: none) */
     BareVec2 press;
     bool dragging, out, to_ole;
+    bool from_pane;         /* the press was in the tab bar of a pane, not in the title bar */
+    bool panes;             /* the panes stay on the screen, also when the tab has a tool. It changes only between two frames */
     bool stopped;           /* Esc: nothing more until the button is up */
     bool released;          /* the release does its work after the frame is drawn */
     Target to;              /* out: where it goes */
@@ -61,9 +63,10 @@ static char outgoing[40];   /* the token of this window's tab in the system's dr
 static uint32_t outgoing_uid;
 static bool self_drop;      /* that tab came back to this window ... */
 static Target self_to;      /* ... and goes here */
+static bool self_copy;      /* ... as a copy, with Ctrl */
 
 /* a tab of the system's drag loop over this window, and one that arrived */
-static struct { bool over; Target to; } H;
+static struct { bool over, ctrl; Target to; } H;
 static struct { bool waiting; char token[40]; Target to; } A;
 
 static int index_of(uint32_t uid) {
@@ -108,12 +111,12 @@ static bool on_bar(int pane, BareVec2 m) {
 static bool in_window(BareVec2 m) { return m.x >= 0 && m.y >= 0 && m.x < app.win.x && m.y < app.win.y; }
 
 /* i: the tab of this window, or -1 for a tab of another one. */
-static Target find_target(BareVec2 m, int i) {
+static Target find_target(BareVec2 m, int i, bool ctrl) {
     Target to = { .kind = TO_WINDOW };
     int from = i >= 0 ? app.tabs[i]->pane : -1;
     for (int p = 0; p < PANES_MAX; p++)
         if (on_bar(p, m)) return (Target){ .kind = TO_BAR, .pane = p, .at = place_at(p, m.x) };
-    bool copy = i >= 0 && bare_key_down(BARE_KEY_CTRL);
+    bool copy = i >= 0 && ctrl;
     if (ui_panes_drop(m, from, only_tab(i) && !copy, &to.drop) &&
         (to.drop.side != PANE_MIDDLE || (i >= 0 && to.drop.pane != from))) to.kind = TO_PANE;
     return to;
@@ -139,7 +142,7 @@ static void new_window(int i, BareVec2 press) {
 
 static void reset(void) {
     S.uid = 0;
-    S.dragging = S.out = S.to_ole = S.stopped = S.released = false;
+    S.dragging = S.out = S.to_ole = S.stopped = S.released = S.from_pane = false;
     S.to.kind = TO_NOTHING;
     S.move_to = -1;
 }
@@ -163,6 +166,8 @@ bool ui_tabdock_keys(void) {
     return true;
 }
 
+bool ui_tabdock_shows_panes(void) { return S.panes; }
+
 void ui_tabdock_bar(int pane, BareRect r) {
     if (pane < 0 || pane >= PANES_MAX || r.w <= 0) return;
     B[0].bar[pane] = r;
@@ -177,6 +182,7 @@ void ui_tabdock_tab(int i, BareState s) {
         if (s.pressed && !ui_dnd_active()) {
             S.uid = t->uid;
             S.press = bare_mouse();
+            S.from_pane = app_is_split() && !ui_full_view_shown();
             ui_dnd_log("tab %d pressed at %.0f %.0f", i, S.press.x, S.press.y);
         }
         return;
@@ -184,7 +190,7 @@ void ui_tabdock_tab(int i, BareState s) {
     if (S.uid != t->uid || S.to_ole) return;
     BareVec2 m = bare_mouse();
     if (!s.pressed && !(S.dragging && S.out && held())) {   /* the release */
-        if (S.dragging && S.out && in_window(m)) S.to = find_target(m, i), S.released = true;
+        if (S.dragging && S.out && in_window(m)) S.to = find_target(m, i, bare_key_down(BARE_KEY_CTRL)), S.released = true;
         else reset();
         return;
     }
@@ -206,7 +212,7 @@ void ui_tabdock_tab(int i, BareState s) {
         else if (before.w > 0 && m.x < before.x + before.w / 2) S.move_to = list[k - 1];
     } else if (in_window(m)) {
         S.out = true;
-        S.to = find_target(m, i);
+        S.to = find_target(m, i, bare_key_down(BARE_KEY_CTRL));
     } else {
         S.to_ole = true;    /* left the window: the system's drag loop, after this frame */
         ui_dnd_log("tab %d left the window at %.0f %.0f", i, m.x, m.y);
@@ -274,7 +280,7 @@ static const char *target_text(const Target *to, int i, bool copy) {
     return more_tabs() ? "Open in a new window" : "Move the window here";
 }
 
-void ui_tabdock_overlay(void) {
+static void overlay(void) {
     B[1] = B[0];
     memset(&B[0], 0, sizeof B[0]);
     take_arrived();
@@ -322,6 +328,11 @@ void ui_tabdock_overlay(void) {
     }
 }
 
+void ui_tabdock_overlay(void) {
+    overlay();
+    S.panes = S.uid && !S.stopped && !S.to_ole && (S.from_pane || (S.dragging && S.out));
+}
+
 void ui_tabdock_after_frame(void) {
     if (!S.to_ole) return;
 #ifndef _WIN32
@@ -365,7 +376,7 @@ void ui_tabdock_after_frame(void) {
     } else if (self_drop) {         /* back in this window */
         session_drop_staged_tab(token);
         plat_event_free(done);
-        land(i, &self_to, false);
+        land(i, &self_to, self_copy);
     } else if (effect == PLAT_DROP_MOVE) {   /* another window took it */
         app_await_tab_move(done, token, i);
     } else {
@@ -378,14 +389,15 @@ void ui_tabdock_after_frame(void) {
 
 /* ---- the drop target's side (ui_dnd.c) ------------------------------------------------------------------------- */
 
-uint32_t ui_tabdock_over(BareVec2 at) {
+uint32_t ui_tabdock_over(BareVec2 at, bool ctrl) {
     bool own = outgoing[0] != 0;
-    Target to = find_target(at, own ? index_of(outgoing_uid) : -1);
+    Target to = find_target(at, own ? index_of(outgoing_uid) : -1, ctrl);
     bool on = to.kind != TO_WINDOW;
     if (app.tab_count >= MAX_TABS && !own) on = false;   /* no room for a tab of another window */
     if (on != H.over || (on && memcmp(&to, &H.to, sizeof to))) bare_wake();
     H.over = on;
     H.to = to;
+    H.ctrl = ctrl;
     return on ? PLAT_DROP_MOVE : PLAT_DROP_NONE;
 }
 
@@ -395,13 +407,14 @@ void ui_tabdock_leave(void) {
 }
 
 uint32_t ui_tabdock_drop(const char *token, BareVec2 at) {
-    uint32_t e = ui_tabdock_over(at);
+    uint32_t e = ui_tabdock_over(at, H.ctrl);
     H.over = false;
     bare_wake();
     if (e == PLAT_DROP_NONE) return e;
     if (outgoing[0] && !strcmp(token, outgoing)) {   /* this window's own tab */
         self_drop = true;
         self_to = H.to;
+        self_copy = H.ctrl;
         return PLAT_DROP_MOVE;
     }
     ui_dnd_log("tab dropped here at %.0f %.0f", at.x, at.y);

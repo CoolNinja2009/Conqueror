@@ -57,7 +57,7 @@ Expected initial keys (matching `App` in `src/app.h` and `PRODUCT_SPEC.md`):
 - Media: `hover_video_preview`, `private_playback`, `preferred_player` (`mpv` | `vlc`).
 - Sidebar (`src/sidebar.c`): `side.<part>` (`0` | `1`, for example `side.games`), `side.closed` (the collapsed groups), `side.hidden` (the hidden sections of plugins), `side.order` (the groups from top to bottom), `side.size` (`0` medium, `1` narrow, `2` wide, `3` extra wide) and `side.dragged` (`1` when the user dragged the edge). The old key `side.recent_open` moves to `side.closed`.
 - Code editor: `coder.changes` (`0` | `1`): the marks on changed lines.
-- Panel widths (`src/ui_edges.c`): `edges.sidebar`, `edges.preview`, `edges.coder_find`, `edges.vedit` (logical pixels) and `edges.split` (the share of the left pane, 0.2 to 0.8). The user drags a panel edge to set them. The value 0, or no key, means the default width. A double-click on the edge writes 0.
+- Panel widths (`src/ui_edges.c`): `edges.sidebar`, `edges.preview`, `edges.coder_find`, `edges.vedit` (logical pixels). The user drags a panel edge to set them. The value 0, or no key, means the default width. A double-click on the edge writes 0.
 
 ---
 
@@ -444,6 +444,10 @@ size. `at` is in milliseconds since 1970. A value of -1 is not known.
   error count gets its own row. Rows go after 3 years. Above 2,000 rows for a disk, old rows become one for each day, then one for each hour.
 - **disk_jobs** (migration 20: `id`, `at`, `ended`, `disk`, `title`, `steps`, `result`, `detail`): the log of the disk jobs. The row is there before the
   first change. `ended` 0: the job has no end yet, or Conqueror closed during it. The newest 500 rows stay.
+- **session_layout** (migration 21: `id` = 1, `panes`): the panes of the last window, as the text of `panes_write` in `src/panes.c`, for example
+  `r500(0,d500(1,2))`. `session_tabs.pane` is the pane of a tab, and `session_tabs.active` is 1 for the open tab of a pane and 2 for the one with
+  the focus. `workspaces.panes`, `workspace_tabs.pane` and `workspace_tabs.is_open` do the same for a workspace. A workspace of an older version has
+  `split` = 1 and a tab at the position -1.
 - **disk_speed** (`id`, `disk`, `at`, `model`, `kind`, `block`, `depth`, `rate`, `iops`, `us_avg`, `us_99`): the results of the speed tests.
   The newest 500 rows of all disks stay.
 

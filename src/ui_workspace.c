@@ -118,8 +118,10 @@ static void apply(const WsLayout *l) {
     PaneLayout panes;
     panes_read(&panes, l->panes);       /* "" and a damaged text give one pane */
     uint32_t open[PANES_MAX] = { 0 };
+    int over = l->ntabs - MAX_TABS;     /* an older version had room for one more tab, in the second pane: leave out a tab behind another */
     for (int i = 0; i < l->ntabs && n < MAX_TABS; i++) {
         const WsTab *w = &l->tabs[i];
+        if (over > 0 && !w->open && i != l->active) { over--; continue; }
         Tab *t = tabs[n] = make_tab(w);
         if (!t) continue;
         t->pane = panes_has(&panes, w->pane) ? w->pane : -1;

@@ -42,11 +42,13 @@ void ui_sizes_cell(Tab *t, const FsEntry *e, char *out, int cap) {
     if (ui_sizes_info(t, e, &s)) sizes_cell_text(&s, out, cap);
 }
 
-/* The largest item of the folder that t shows, from the files and the folder totals that are known. Two folders are kept, for a split view.
+/* The largest item of the folder that t shows, from the files and the folder totals that are known. One folder is kept for each pane.
  * New names or totals count again, at most each 500 ms. */
 static uint64_t largest(Tab *t) {
-    static struct { const Tab *tab; const void *list; uint64_t version, sizes, at, bytes; } seen[2];
-    int i = seen[0].tab == t ? 0 : seen[1].tab == t ? 1 : seen[0].at <= seen[1].at ? 0 : 1;
+    static struct { const Tab *tab; const void *list; uint64_t version, sizes, at, bytes; } seen[PANES_MAX];
+    int i = 0;
+    for (int k = 1; k < PANES_MAX; k++)
+        if (seen[i].tab != t && (seen[k].tab == t || seen[k].at < seen[i].at)) i = k;
     uint64_t now = now_ms(), sizes = sizes_revision();
     bool same = seen[i].tab == t && seen[i].list == t->shown;
     if (same && seen[i].version == t->snap.version && seen[i].sizes == sizes) return seen[i].bytes;

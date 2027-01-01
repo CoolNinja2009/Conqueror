@@ -663,6 +663,7 @@ static void shortcuts(void) {
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_W)) {
         if (ui_download_shown()) { ui_download_close_tab(); return; }   /* not the folder tab behind it */
+        if (shift() && (ui_coder_shown() || ui_vedit_shown())) return;  /* nor the panes behind an editor */
         if (shift()) app_pane_close(app.pane);
         else app_close_tab(app.active);
         return;
