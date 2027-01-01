@@ -5,7 +5,8 @@
 <h1 align="center">Conqueror</h1>
 
 <p align="center">
-  A file manager for Windows with tabs, search, archives, Git, a media player and a code editor in one window.
+  <b>Paste a huge folder and open any file in it right away, while the copy is still running.</b><br>
+  A free file manager for Windows 10 and 11, written in C.
 </p>
 
 <p align="center">
@@ -33,8 +34,19 @@
   <a href="docs/theme-sdk/README.md">Make a theme</a>
 </p>
 
-![A folder of photos in Conqueror, with large thumbnails and the storage graph above them](docs/images/home-photos.webp)
+![24 videos are copied from a USB stick. All of them are in the new folder at once, and one plays while the copy is still running](docs/images/instant-files.webp)
 
+This is a real copy of 24 videos (8 GB) from a USB stick to an SSD. The files are in the new folder about a second after the click, and
+number 17 plays when less than 1% is copied. The one cut is between the file list and the player.
+
+- Any program can open the files. A program waits only for the parts that it reads. To copy one of them again before it is complete, use
+  Conqueror: File Explorer can show an error.
+- The copy goes on after you close Conqueror. At the end you have ordinary files.
+- It starts by itself for copies of 32 MB or 500 files from a USB or network drive, and of 2 GB or 20,000 files from a fixed drive.
+- The target must be an NTFS drive, and no name in the copy can be there already. Any other copy is an ordinary one.
+- It doesn't make a slow drive faster, but you don't have to wait for it.
+
+It also has tabs, split panes, fast search, archives that open as folders, Git history, a disk map, a media player and a code editor.
 Conqueror is written in C11 on its own UI framework, [Bare](https://github.com/CoolNinja2009/Bare). There is no web view in it.
 
 ## Download
@@ -58,6 +70,14 @@ There is no Linux package yet, but you can [build one](docs/notes/linux.md). The
 early preview with fewer features.
 
 ## A look around
+
+![A folder of photos in Conqueror, with large thumbnails and the storage graph above them](docs/images/home-photos.webp)
+
+### Files that take no space
+
+Do you have the same file in an archive, in a second copy or as a download? **Shrink to seed** gives its space back. The file keeps its
+name and size, and its content comes back when you open it. Conqueror compares the whole file with its source first. Keep that source:
+without it, the content can't come back. [How seeds work](docs/notes/seeds.md)
 
 ### Git history above your files
 
@@ -89,7 +109,7 @@ It has syntax colours, a minimap and find and replace in folders. Lines that are
 
 ### Pick a look
 
-The first picture shows **Liquid**, the default, where the liquid in the sidebar shows how full the drive is. These are three of the others:
+The clip at the top shows **Liquid**, the default, where the liquid in the sidebar shows how full the drive is. These are three of the others:
 
 | Normal | Nexus | Ink |
 |---|---|---|
@@ -175,6 +195,7 @@ Open a group to see what is in it. [features.md](docs/notes/features.md) has the
 
 - New folder, rename, bulk rename, delete, cut, copy, paste, drag and drop, shortcuts and Undo (Ctrl+Z).
 - A conflict sheet, and a transfer panel with details: the time left, a graph of the speed and the files that go now.
+- A large copy is ready to use at once: you can open its files while the rest copies. *Settings > Files* turns it off.
 - Fast copies of many files between local drives (Windows).
 - Seeds (`:shrink`): a file that you also have in an archive, in a copy or as a download gives its space back. It keeps its name
   and size, and its content comes back when you open it. See [Seeds](docs/notes/seeds.md).
