@@ -1401,6 +1401,7 @@ int main(void) {
     if (ft) fclose(ft);
 
     picker_pipe_end();              /* the app of the dialog gets its answer first */
+    picker_board_end();
     if (!picker_active()) place_save();
     bool ready = !picker_active() && app_fast_start();   /* a process for the next start, also after a very short run */
     plat_window_hide();             /* the window goes at once: the quit steps below can wait for threads and helpers */

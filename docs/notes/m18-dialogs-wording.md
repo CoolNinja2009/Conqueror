@@ -17,4 +17,6 @@
 | Picker, a new file in Open | This file doesn't exist. Create it? / Create |
 | Picker, file in use | Another app is using this file. Close it there, or choose a different name. |
 | Picker, names | File not found. Check the name and try again. / Enter a valid file name. / Choose an existing folder. |
+| Open, the board | Paste or drop a file / Paste the copied file / Drop here / Drop to choose / Getting the files / Other file type / Remove from the board |
+| Open, the board, no file | The clipboard has no file. Copy a file, then paste. |
 | Buttons | The words of the app, else Open, Save, Select folder, Cancel |

@@ -1,0 +1,13 @@
+# args: --picker open --dir {files}
+# The board of the Open dialog: Ctrl+V puts the copied file on it, in any folder, and Enter opens it.
+expect button "Paste or drop a file"
+click cell "notes.txt"
+key ctrl+c
+double-click row "Alpha"
+expect row "inside.txt"
+key ctrl+v
+expect #pick_name value "notes.txt"
+expect button "notes.txt"
+expect button "Remove from the board"
+key enter
+expect exit

@@ -39,6 +39,19 @@ void picker_commit(Tab *t, wchar_t *const *paths, int n);
 void picker_replace(Tab *t);       /* the user or the app allowed the file in picker.replace */
 void picker_set_type(Tab *t, int index);   /* pipe: a type of the list, from 1 */
 
+/* ui_pickboard.c: the board of the Open dialog, for what the user pastes or drops. Open gives its files first. */
+bool picker_board_on(void);                    /* this dialog has the board */
+int  picker_board_count(void);
+const wchar_t *picker_board_path(int i);
+void picker_board_name(char *out, int cap);    /* for the name field */
+void picker_board_paste(Tab *t);               /* the copied files, or paths as text */
+void picker_board_files(Tab *t, const wchar_t *const *paths, int n);
+void picker_board_data(struct PlatClipData *data);   /* a drop of files without a path */
+void picker_board_clear(void);
+void picker_board_end(void);                   /* at the end: attachments that the app did not get are deleted */
+void picker_board_draw(Tab *t);
+void ui_dnd_board_zone(BareId id, BareRect r);   /* ui_dnd.c: a drop goes to the board */
+
 /* pickpipe.c: the request of another app through ConquerorDialog.dll (docs/notes/dialog-protocol.md). */
 bool picker_pipe_begin(const wchar_t *name);   /* before the window: waits for the app and reads its request */
 void picker_pipe_window(void);                 /* after the window: its owner, its place and its size */

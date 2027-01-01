@@ -933,6 +933,8 @@ Conqueror.exe --picker save --dir "C:\Projects" --name "Draft" --ext txt
   after exit code 0. Code 1 is Cancel. Code 2 is a bad request or a write failure.
 - Save checks the name, asks before a replacement and gives the path. The app that started the picker writes the file.
 - A filter is one group with semicolons. The type button changes between that group and all files.
+- Open has a board at the lower left. Ctrl+V, a click or a drop puts copied files on it, and Open gives them to the app. A copied path
+  works too. A copied folder opens in the list. Open with several files adds to the board; a file selected in the list empties it.
 - Alt+N goes to the name, Ctrl+L to the location and Ctrl+F to the search. Alt+P shows or hides the preview.
 
 `tools\test_picker.ps1` and `tools\test_dialogs.ps1` do the checks of the keys and the results.

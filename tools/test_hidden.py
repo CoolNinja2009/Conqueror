@@ -43,7 +43,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='conqueror-hidden-', ignore_cleanup_errors=True) as root:
             folder = os.path.join(root, 'files')
             files(folder)
-            own = env
+            own, args = env, [folder]
             for line in open(script, encoding='utf-8'):
                 if line.startswith('# state: '):             # "name=text": a file in the state folder of this script
                     own = dict(own, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
@@ -54,9 +54,11 @@ def main():
                 if line.startswith('# env: '):               # "NAME=text": a variable for this script
                     name, _, text = line[7:].strip().partition('=')
                     own = dict(own, **{name: text})
+                if line.startswith('# args: '):              # the command line in place of the folder, {files} is the folder
+                    args = [a.replace('{files}', folder) for a in line[8:].split()]
                 if line.startswith('# file: '):              # one more file for this script
                     open(os.path.join(folder, line[8:].strip()), 'w').close()
-            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=own, capture_output=True,
+            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', *args], cwd=build, env=own, capture_output=True,
                                text=True, encoding='utf-8', errors='replace')
             return r.returncode, r.stdout + r.stderr
 

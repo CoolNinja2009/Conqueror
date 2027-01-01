@@ -1,6 +1,8 @@
 /* A compact window with the file manager's navigation, file list and preview. */
 #include "plat/plat_text.h"
 #include "picker.h"
+#include "clip.h"
+#include "clipboard_files.h"
 #include "ui_commands.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,8 +46,13 @@ static void keys(Tab *t) {
     else if (alt && bare_key_pressed(BARE_KEY_P)) ui_cmd(UC_SHOW_PREVIEW, t);
     else if (bare_key_pressed(BARE_KEY_F5)) ui_cmd(UC_REFRESH, t);
     else if (ctrl && bare_key_down(BARE_KEY_SHIFT) && bare_key_pressed(BARE_KEY_N)) ui_cmd(UC_NEW_FOLDER, t);
+    else if (ctrl && !alt && !bare_key_down(BARE_KEY_SHIFT) && bare_key_pressed(BARE_KEY_V) && picker_board_on() &&
+             (!bare_focused() || bare_focused() == BARE_ID("pick_board") ||
+              (!clip_has_text() && (clip_has_files() || clipboard_has_virtual_files()))))
+        picker_board_paste(t);           /* a field keeps the paste of text */
     else if (!bare_focused()) {
-        if (ctrl && bare_key_pressed(BARE_KEY_Z)) ui_cmd(UC_UNDO, t);
+        if (picker_board_count() && !t->sel.count && !app.nav_side && !alt && bare_key_pressed(BARE_KEY_ENTER)) picker_accept(t);
+        else if (ctrl && bare_key_pressed(BARE_KEY_Z)) ui_cmd(UC_UNDO, t);
         else if (app.nav_side) ui_nav_keys(NAV_SIDE);
         else if (!tab_lists(t)) ui_nav_keys(NAV_PAGE + app.pane);
         else if (!alt && picker_fresh(t) && bare_key_pressed(BARE_KEY_ENTER)) { picker.edited = false; picker_accept(t); }   /* New folder, a name, Enter, Enter */
@@ -263,11 +270,19 @@ static void pop_draw(Tab *t) {
     } else if (close) pop.id = 0;
 }
 
-static void footer(Tab *t) {
+/* The selection is the folder that Up or Back left, not a choice of the user. */
+static bool came_back(Tab *t) {
+    const char *from = t->pos < t->hist_count ? t->hist[t->pos].focus : "";
+    int pos = t->sel.count == 1 && t->focus ? tab_find(t, t->focus) : -1;
+    const FsEntry *e = pos >= 0 ? tab_at(t, pos) : NULL;
+    return e && from[0] && strlen(from) == (size_t)e->name_len && !memcmp(from, e->name, (size_t)e->name_len);
+}
+
+static void footer(Tab *t, bool pressed) {
     static uint64_t prev;
     static unsigned nav;
     static int count;
-    static bool first = true, arrived;
+    static bool first = true, arrived, chosen;   /* chosen: the user selected something in the list after the last paste */
     Picker *p = &picker;
     bool folder = p->mode == PICK_FOLDER;
     if (nav != t->nav || prev != t->focus || count != t->sel.count) {
@@ -276,6 +291,7 @@ static void footer(Tab *t) {
         p->replace[0] = 0;
         p->error = NULL;
         if (t->sel.count) {
+            chosen = !(arrived && came_back(t));
             if (p->wildcard[0] && !p->pattern[0]) p->name[0] = 0;
             int pos = t->focus ? tab_find(t, t->focus) : -1;
             if (t->sel.count == 1 && !tab_selected(t, t->focus)) {   /* Ctrl+click took the focus to an item that is not selected */
@@ -304,12 +320,24 @@ static void footer(Tab *t) {
         prev = t->focus;
         count = t->sel.count;
     }
+    if (!t->sel.count) chosen = false;
+    /* The last choice counts. A press can also start a drag to the board: it is a choice only after the release. */
+    if (chosen && picker_board_count() && !ui_dnd_active() && !pressed) {
+        picker_board_clear();
+        chosen = false;
+        prev = 0;       /* the name of the selection comes in the next frame */
+        count = -1;
+        bare_wake();
+    }
+    if (picker_board_count() && !p->edited) picker_board_name(p->name, sizeof p->name);
     BareId id = BARE_ID("pick_name");
     if (first && p->mode == PICK_SAVE) { bare_focus(id); bare_edit(id, BARE_EDIT_SELECT_ALL); }
     first = false;
     BareBox box = { .padding = 8, .radius = L.liquid ? 12.0f : 4.0f, .color = L.field, .border = 1,
                     .border_color = p->error ? L.danger : bare_focused() == id ? L.accent : L.hairline };
-    bare_column(.width = BARE_GROW, .padding = 12, .gap = 9, .color = L.panel) {
+    bare_row(.width = BARE_GROW, .padding = 12, .gap = 14, .align = BARE_CENTER, .color = L.panel) {
+    if (picker_board_on()) picker_board_draw(t);
+    bare_column(.width = BARE_GROW, .gap = 9) {
         if (p->error) bare_text(p->error, .font = app.font, .size = 13, .color = L.danger);
         completion(t, id);
         bool enter = false;
@@ -323,6 +351,7 @@ static void footer(Tab *t) {
                                          .caret = L.accent, .label = label);
             if (strcmp(old, p->name)) {
                 p->edited = true;
+                picker_board_clear();
                 p->error = NULL;
                 p->replace[0] = 0;
                 picker_pipe_text();
@@ -357,7 +386,7 @@ static void footer(Tab *t) {
             pick_label(ok, sizeof ok, p->replace[0] && !p->waiting ? (p->mode == PICK_SAVE ? "Replace" : "Create") :
                        p->req.ok && p->req.ok[0] ? p->req.ok : folder ? "Select folder" : p->mode == PICK_SAVE ? "Save" : "Open");
             pick_label(cancel, sizeof cancel, p->req.cancel && p->req.cancel[0] ? p->req.cancel : "Cancel");
-            bool ready = !p->waiting && (!(p->options & PO_OK_WAITS) || p->edited || t->sel.count);
+            bool ready = !p->waiting && (!(p->options & PO_OK_WAITS) || p->edited || t->sel.count || picker_board_count());
             if (ui_button(BARE_ID("pick_ok"), 0, ok, ready, true).clicked || (enter && ready)) {
                 if (p->replace[0] && p->pipe) picker_replace(t);
                 else picker_accept(t);
@@ -369,6 +398,7 @@ static void footer(Tab *t) {
             if (ui_button(BARE_ID("pick_cancel"), 0, cancel, true, false).clicked) bare_window_close();
         }
     }
+    }
 }
 
 void picker_frame(void) {
@@ -378,6 +408,7 @@ void picker_frame(void) {
     t = active_tab();
     keys(t);
     bare_stack(.width = app.win.x, .height = app.win.y, .color = L.window, .text_color = L.text) {
+        BareState root = bare_this();   /* a press on any part of the window */
         bare_column(.width = BARE_GROW, .height = BARE_GROW, .gap = 5, .padding = L.liquid ? 8.0f : 0.0f) {
             ui_toolbar();
             bare_row(.width = BARE_GROW, .gap = 6, .align = BARE_CENTER, .padding = 4) {
@@ -406,7 +437,7 @@ void picker_frame(void) {
                 }
                 ui_preview();
             }
-            footer(t);
+            footer(t, root.pressed || root.right_pressed);
         }
         ui_overlays();
         pop_draw(t);
