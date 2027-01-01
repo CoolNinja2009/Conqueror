@@ -1,5 +1,6 @@
 /* shapes.c: the kit that makes the shapes (shapes.h): brushes, the share of points for each part, and the last size and place. */
 #include "shapes.h"
+#include "shapes_own.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -470,23 +471,28 @@ static const ShapeGroup *group(int g) {
     if (g < SHAPES_THINGS_N) return &SHAPES_THINGS[g];
     return &SHAPES_MATH[g - SHAPES_THINGS_N];
 }
-int shapes_groups(void) { return SHAPES_LIFE_N + SHAPES_THINGS_N + SHAPES_MATH_N; }
+static int built_groups(void) { return SHAPES_LIFE_N + SHAPES_THINGS_N + SHAPES_MATH_N; }
+int shapes_built(void) { int n = 0; for (int g = 0; g < built_groups(); g++) n += group(g)->n; return n; }
+int shapes_groups(void) { return built_groups() + 1; }             /* the last one: the shapes of the user */
 const char *shapes_group(int g, int *first, int *n) {
+    bool own = g >= built_groups();
     *first = 0;
-    for (int i = 0; i < g; i++) *first += group(i)->n;
-    *n = group(g)->n;
-    return group(g)->name;
+    for (int i = 0; i < g && i < built_groups(); i++) *first += group(i)->n;
+    *n = own ? own_count() : group(g)->n;
+    return own ? "My shapes" : group(g)->name;
 }
 static const ShapeDef *def(int i) {
-    for (int g = 0; g < shapes_groups(); i -= group(g)->n, g++) if (i < group(g)->n) return &group(g)->shape[i];
+    for (int g = 0; g < built_groups(); i -= group(g)->n, g++) if (i < group(g)->n) return &group(g)->shape[i];
     return &group(0)->shape[0];
 }
-int shapes_count(void) { int n = 0; for (int g = 0; g < shapes_groups(); g++) n += group(g)->n; return n; }
-const char *shapes_name(int i) { return def(i)->name; }
+int shapes_count(void) { return shapes_built() + own_count(); }
+const char *shapes_name(int i) { int own = i - shapes_built(); return own >= 0 && own < own_count() ? own_name(own) : def(i)->name; }
 
 bool shapes_make(int i, Cloud *out) {
     memset(out, 0, sizeof *out);
     const ShapeDef *d = def(i);
+    int own = i - shapes_built();
+    if (own >= own_count()) return false;
     Kit *k = calloc(1, sizeof *k);
     if (!k) return false;
     k->cap = SHAPE_POINTS;
@@ -496,7 +502,8 @@ bool shapes_make(int i, Cloud *out) {
         k->seed = 2463534242u + (uint32_t)i * 7919u, k->weight = 1, k->limb = -1, k->ear0 = -1, k->size = 1.85f, k->pitch = 0.18f, k->far = 4.75f;
         k->m[0] = k->m[5] = k->m[10] = 1;
         k->s.push = 0.22f;
-        d->make(k, d->arg);
+        if (own >= 0) own_make(k, own);
+        else d->make(k, d->arg);
         spread(k);
         settle(k);
         float tall = 0;

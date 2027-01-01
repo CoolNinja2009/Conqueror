@@ -7,7 +7,7 @@ layout(set = BARE_PARAMS_SET, binding = 0) uniform Params {
     vec4 view;             // the picture (pixels), 1 / tan of half the field of view, particles on one side
     vec4 lens;             // the focus distance, the opening, the time of the shutter, the light of one particle
     vec4 c0, c1, c2, c3;   // the colours from bass to treble; w: the share of the cover, the sun, the core, the glow
-    vec4 misc;             // the size of a particle, the black hole, -, -
+    vec4 misc;             // the size of a particle, the black hole, the longest line (share of the height), -
 };
 #ifdef BARE_VERTEX
 layout(set = 0, binding = 0) uniform sampler2D u_pos;
@@ -53,7 +53,7 @@ void main() {
     float own = rnd(uid, 5u), ear = floor(P.w / 16.0) / 250.0;
     float r0 = misc.x * (0.6 + 0.9 * own * own) * k / e.z, soft = abs(e.z - lens.x) / e.z * lens.y * k / lens.x;
     soft = min(soft, view.y * 0.016);
-    float r = sqrt(max(r0 * r0, 0.45) + soft * soft), len = min(length(at - was), view.y * 0.12);
+    float r = sqrt(max(r0 * r0, 0.45) + soft * soft), len = min(length(at - was), view.y * misc.z);
     float gain = r0 * r0 / (r * (r + len * 0.64));
     if (r > 5.0) {                               // large discs cost much: fewer of them, each with more light
         float keep = min(70.0 / (r * r), 1.0);

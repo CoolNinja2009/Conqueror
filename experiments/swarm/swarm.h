@@ -6,8 +6,9 @@
 #include <stdint.h>
 
 #include "bare.h"
+#include "settings.h"
 
-enum { SWARM_FORMS = 9, SWARM_WORDS = 65536, SWARM_SKINS = 7 };    /* a form from SWARM_FORMS on is a shape of shapes.h */
+enum { SWARM_FORMS = 9, SWARM_WORDS = 65536, SWARM_SKINS = 8 };    /* a form from SWARM_FORMS on is a shape of shapes.h */
 typedef enum SwarmForm { FORM_STAR, FORM_GALAXY, FORM_OCEAN, FORM_KNOT, FORM_HELIX, FORM_FLOWER, FORM_BEING, FORM_COVER, FORM_NAME } SwarmForm;
 
 typedef enum SwarmBuild { BUILD_HOLE, BUILD_STRING, BUILD_CRYSTAL, BUILD_STORM, BUILD_SHELL, BUILD_TUNNEL, BUILD_ORBS, BUILD_WALL, BUILD_KINDS } SwarmBuild;
@@ -34,7 +35,8 @@ typedef struct SwarmIn {
     float yaw, pitch, far;        /* the camera: angles, and how far (1: normal) */
     float mouse_x, mouse_y;       /* -1 to 1 */
     float pull;                   /* the force of the mouse; less than 0 pushes */
-    int skin;                     /* the colours, 0 to SWARM_SKINS - 1; the last one is the cover */
+    int skin;                     /* the colours, 0 to SWARM_SKINS - 1: six themes, the cover, and the colours of the user */
+    const Settings *set;
     const float (*cover_colours)[3];   /* 4 colours, or NULL */
     BareImage cover;
     const float (*words)[4];      /* points of the name; NULL: no change */
@@ -44,6 +46,7 @@ typedef struct SwarmIn {
 /* One step and one picture. 0: the graphics card cannot do it. */
 BareImage swarm_gpu_frame(const SwarmIn *in);
 int swarm_gpu_form(void);         /* the form on the screen: a shape needs a moment */
+void swarm_gpu_forget_own(void);  /* before the shapes of the user change: no worker and no form uses one after it */
 void swarm_gpu_free(void);
 
 #endif

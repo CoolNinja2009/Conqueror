@@ -49,6 +49,7 @@ typedef struct Cloud {
 } Cloud;
 
 int shapes_count(void);
+int shapes_built(void);               /* without the shapes of the user, which are the last ones (shapes_own.h) */
 const char *shapes_name(int i);
 int shapes_groups(void);
 const char *shapes_group(int g, int *first, int *n);

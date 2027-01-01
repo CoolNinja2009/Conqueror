@@ -26,6 +26,7 @@ layout(set = 2, binding = 0) uniform Params {
     vec4 mouse_way; // the direction of the line, the row of the sound now
     vec4 extra;     // points in words, treble, seconds from this explosion to the next one (-1: put all particles into the form), its punch
     vec4 style[10]; // ShapeStyle of the old shape and of the new one
+    vec4 set[5];    // the settings of the user (swarm_gpu.c)
 };
 const int ROWS = 160;
 
@@ -97,7 +98,7 @@ vec3 shape(bool now, uint id, float b, float c, out float ear) {
     if (s1.x != 0.0) p.xz = turn(-t * s1.x) * p.xz;
     p *= 1.0 + s4.w * (0.9 * kick + 0.35 * bass);
     vec3 around = sphere(b, rnd(id, 7u)) * pow(rnd(id, 8u), 0.4);
-    p += around * (0.005 + s0.y * (0.55 + 1.9 * e));
+    p += around * (0.005 * min(set[0].y, 1.0) + s0.y * (0.55 + 1.9 * e));
     if (s3.z > 0.0) { float d = fract(ear - t * 0.33); shine_more += s3.z * (0.15 + 0.8 * bass) * exp(-d * 9.0) * 0.7; }
     return p;
 }
@@ -241,6 +242,7 @@ void main() {
         ear = mix(ear0, ear1, m);
     }
     float flow = 4.0 * m * (1.0 - m);                      // 1 in the middle of a change
+    want = want * set[0].x + sphere(b, rnd(id, 7u)) * pow(rnd(id, 8u), 0.4) * max(set[0].y - 1.0, 0.0) * 0.005;
     ear = clamp(ear, 0.0, 1.0);
     float e = level(ear * 63.0), hot = mod(P.w, 16.0);
 
@@ -304,20 +306,21 @@ void main() {
     }
 
     if (extra.z < 0.0) { p = want; v = vec3(0.0); }
-    bool form_part = who < 0.76, dust = who > 0.94;
+    bool dust = who > 1.0 - set[2].y, form_part = !dust && who < 1.0 - set[2].y - set[2].x;
     float k = form_part ? 30.0 : dust ? 0.5 : 5.0, damp = form_part ? 7.5 : dust ? 1.1 : 2.8;
     float drawn = float(form.y > 8.5);                     // a shape of the library has fine lines: a stronger spring, less flow
     k *= 1.0 + 1.9 * drawn, damp *= 1.0 + 0.7 * drawn;
-    k *= 1.0 - 0.80 * flow;
+    k *= (1.0 - 0.80 * flow) * set[0].w, damp *= set[1].x;
     k = mix(k, 42.0, hole);
+    damp = mix(damp, max(damp, 2.0), hole);
     float punch = extra.w, since = drop.y, room = max(extra.z, 0.2), tight = 1.0 - smoothstep(0.45, 1.9, room);   // tight: the next explosion comes soon, so all goes faster
-    float calm = mix(1.0, smoothstep(min(0.15, room * 0.16), min(mix(0.7, 1.75, punch), room * 0.62), since), smoothstep(0.0, 0.12, drop.z) * mix(0.72, 1.0, punch));   // after an explosion the springs come back slowly
+    float back = set[4].y, calm = mix(1.0, smoothstep(min(0.15, room * 0.16), max(min(mix(0.7, 1.75, punch) * back, room * 0.62 * max(back, 1.0)), 0.05), since), smoothstep(0.0, 0.12, drop.z) * mix(0.72, 1.0, min(punch, 1.0)));   // after an explosion the springs come back slowly
     k *= mix(0.03, 1.0 + 1.3 * tight, calm);
     damp *= mix(0.35, 1.0 + 0.5 * tight, calm);
 
     float held = hole * hole * (3.0 - 2.0 * hole);
     vec3 acc = (want - p) * k + (orbit * damp + inward) * held;
-    float swirl = (form_part ? 0.7 - 0.35 * drawn : dust ? 2.4 : 2.0) * (0.35 + 1.5 * hits.w + 0.8 * e) + 7.0 * flow + mix(2.0, 5.5, punch) * (1.0 - calm);
+    float swirl = set[1].y * (form_part ? 0.7 - 0.35 * drawn : dust ? 2.4 : 2.0) * (0.35 + 1.5 * hits.w + 0.8 * e) + 7.0 * flow + set[4].z * mix(2.0, 5.5, punch) * (1.0 - calm);
     acc += curl(p * 1.15 + vec3(0.0, t * 0.10, form.w)) * swirl * (1.0 - 0.8 * hole);
     acc += curl(p * 3.3 - vec3(t * 0.21, 0.0, 0.0)) * swirl * 0.35 * (1.0 - hole);
 
@@ -327,37 +330,39 @@ void main() {
     vec3 up = vec3(gas_at(u_gas, p + vec3(h, 0, 0)).x - gas_at(u_gas, p - vec3(h, 0, 0)).x, gas_at(u_gas, p + vec3(0, h, 0)).x - gas_at(u_gas, p - vec3(0, h, 0)).x,
                    gas_at(u_gas, p + vec3(0, 0, h)).x - gas_at(u_gas, p - vec3(0, 0, h)).x);
     vec3 push = -up * (form_part ? 0.35 - 0.17 * drawn : 1.2);
-    acc += push / max(1.0, length(push) / 9.0);
+    acc += push / max(1.0, length(push) / 9.0) * set[1].z;
 
     // The song: the particle jumps when its own frequency plays. A kick goes through the whole swarm as a wave.
     float l = length(p) + 1e-4;
     vec3 out_way = p / l;
-    acc += out_way * e * e * (form_part ? 2.0 : 6.0) * (own - 0.25);
-    acc += out_way * hits.y * (form_part ? 2.5 : 7.0) * own * exp(-l * 0.5);
+    acc += out_way * e * e * (form_part ? 2.0 : 6.0) * (own - 0.25) * set[1].w;
+    acc += out_way * hits.y * (form_part ? 2.5 : 7.0) * own * exp(-l * 0.5) * set[1].w;
+    acc += (vec3(set[3].y, -set[3].x, 0.0) * 2.5 + vec3(p.z, 0.0, -p.x) * set[3].z * 2.5) * (1.0 - hole);      // wind, gravity, whirl
 
     // The explosion: a shell of pressure that moves out. Only a very hard drop goes all the way out, and fast; a light one is a small, slow burst.
-    float wave = since * mix(2.2, 5.8, punch) * (1.0 + 0.7 * tight), shell = exp(-pow((l - wave) * 2.2, 2.0)) * exp(-since * mix(2.6, 1.3, punch));
+    float wave = since * mix(2.2, 5.8, punch) * (1.0 + 0.7 * tight) * set[4].x, shell = exp(-pow((l - wave) * 2.2, 2.0)) * exp(-since * mix(2.6, 1.3, min(punch, 1.0)));
     vec3 blow = out_way;
     if (burst == 1) blow = normalize(p * vec3(1.0, 0.10, 1.0) + 1e-4) * 1.25;                                   // a ring
     else if (burst == 2) blow = normalize(vec3(p.x * 0.55, abs(p.y) + 0.9 * l, p.z * 0.55) + 1e-4) * 1.1;       // a fountain
     else if (burst == 3) blow = out_way * 0.75 + normalize(vec3(-p.z, 0.0, p.x) + 1e-4) * 0.95;                 // a spiral
     else if (burst == 4) blow = normalize(vec3(p.x * (1.0 + 1.1 * l / (abs(p.x) + 0.25 * l + 0.05)), p.y * 0.7, p.z * 0.7) + 1e-4) * 1.1;   // to two sides
-    acc += (blow + 0.35 * curl(p * 2.0 + form.w)) * shell * smoothstep(0.0, 0.5, drop.z) * mix(16.0, 100.0, punch * punch) * (1.0 + 0.8 * tight) * (0.35 + own);
+    acc += (blow + 0.35 * curl(p * 2.0 + form.w)) * shell * smoothstep(0.0, 0.5, drop.z) * mix(16.0, 100.0, punch * punch) * (1.0 + 0.8 * tight) * set[3].w * (0.35 + own);
 
     if (mouse.w != 0.0) {
         vec3 to = mouse.xyz + mouse_way.xyz * dot(p - mouse.xyz, mouse_way.xyz) - p;
         float d2 = dot(to, to);
-        acc += (to * 70.0 + cross(to, mouse_way.xyz) * 60.0) * mouse.w * exp(-d2 * 1.3);
+        acc += (to * 70.0 + cross(to, mouse_way.xyz) * 60.0) * mouse.w * exp(-d2 * 1.3 / (set[4].w * set[4].w));
     }
     if (l > 4.6) acc -= out_way * (l - 4.6) * 12.0;
 
     v += acc * dt;
     v *= exp(-damp * dt);
     float sp = length(v);
-    if (sp > 14.0) v *= 14.0 / sp;
+    float most = 14.0 * max(1.0, max(set[3].w, set[4].x));
+    if (sp > most) v *= most / sp;
     p += v * dt;
 
-    float shine = e * e * (0.6 + 1.4 * own) + shine_more;
+    float shine = (e * e * (0.6 + 1.4 * own) + shine_more) * set[2].z;
     if (own > 0.985) shine += 3.5 * extra.y * step(0.55, fract(own * 9173.0 + floor(t * 11.0) * 0.618));    // sparks of the treble
     hot = mix(hot, shine, 1.0 - exp(-dt * (shine > hot ? 26.0 : 5.0)));
     if (extra.z < 0.0) hot = 0.0;

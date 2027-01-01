@@ -4,7 +4,7 @@
  *   2. A checkerboard along the diagonal of the self-similarity of these values gives the change at each time. Its peaks are the borders of parts.
  *   3. A part that is near to an earlier part (in the mean values) gets its kind.
  *   4. A drop is a time where the bass goes up strongly after a quieter moment. Its exact time is the strongest hit near it.
- *   5. Each peak of the loudness explodes, and each drop. */
+ *   5. song_blasts gives the explosions: the drops, and the hardest bass hits or each peak of the loudness. It is fast, for a slider that moves. */
 #include "song.h"
 
 #include <math.h>
@@ -15,6 +15,7 @@
 
 enum { BANDS = 24, VALUES = BANDS + 2, STEPS = 10 };   /* STEPS: fine steps in half a second */
 #define STEP 0.05
+#define LOUD_STEP 0.01
 
 typedef struct Half { float v[VALUES]; } Half;
 
@@ -67,50 +68,82 @@ static int blast_by_time(const void *a, const void *b) {
 }
 static int by_size(const void *a, const void *b) { float d = *(const float *)a - *(const float *)b; return d < 0 ? -1 : d > 0; }
 
-/* Each peak of the loudness explodes. A peak goes up fast and is near to the loudest moment around it, so a quiet part has its own small peaks. */
-static void find_blasts(const float *mono, int n, int rate, SongMap *m) {
-    enum { NEAR = 11, RISE = 25, AROUND = 150, GAP = 28 };      /* in steps of 10 ms */
-    const double fine = 0.01;
-    for (int i = 0; i < m->ndrops; i++) m->blast[m->nblasts++] = (SongBlast){ m->drop[i].at, m->drop[i].force, fmaxf(m->drop[i].punch, 0.55f) };
-    int ne = (int)(m->duration / fine);
-    float *env = calloc((size_t)ne + 1, sizeof *env), *order = malloc(((size_t)ne + 1) * sizeof *order);
-    if (env && order && ne > 0) {
-        for (int i = 0; i < ne; i++) {                          /* the loudness of 20 ms */
-            int from = (int)(i * fine * rate), to = from + rate / 50;
-            float e = 0;
-            for (int k = from; k < to && k < n; k++) e += mono[k] * mono[k];
-            env[i] = sqrtf(e / (float)(rate / 50));
-        }
-        memcpy(order, env, (size_t)ne * sizeof *order);
-        qsort(order, (size_t)ne, sizeof *order, by_size);
-        float loud = order[(int)((double)ne * 0.98)];
-        int last = -GAP;
-        bool have = false;
-        for (int i = RISE; i < ne - 100 && loud > 1e-3f; i++) {
-            float low = env[i], most = 0;
-            bool top = env[i] > 0.15f * loud;
-            for (int k = i - NEAR; top && k <= i + NEAR; k++) top = k == i || (k < i ? env[k] < env[i] : env[k] <= env[i]);
-            if (!top) continue;
-            for (int k = i - RISE; k < i; k++) low = fminf(low, env[k]);
-            for (int k = i > AROUND ? i - AROUND : 0; k < i + AROUND && k < ne; k++) most = fmaxf(most, env[k]);
-            if (low > env[i] * 0.72f || env[i] < most * 0.62f) continue;
-            double t = i * fine;
-            bool free_time = true;                              /* something builds up before a drop, and a drop has one second for itself */
-            for (int d = 0; d < m->ndrops; d++) free_time = free_time && !(t > m->drop[d].at - 1.9 && t < m->drop[d].at + 1.0);
-            if (!free_time) continue;
-            float size = fminf(env[i] / loud, 1);
-            SongBlast b = { t, 0.6f, 0.30f + 0.50f * size * size };
-            if (have && i - last < GAP) {                       /* two peaks that are too near: the harder one */
-                if (b.punch > m->blast[m->nblasts - 1].punch) m->blast[m->nblasts - 1] = b, last = i;
-                continue;
-            }
-            if (m->nblasts == SONG_BLASTS) break;
-            m->blast[m->nblasts++] = b, last = i, have = true;
-        }
+static bool add(SongMap *m, double at, float force, float punch) {
+    if (m->nblasts == SONG_BLASTS) return false;
+    m->blast[m->nblasts++] = (SongBlast){ at, force, punch };
+    return true;
+}
+static float between(float a, float b, float x) { return a + (b - a) * (x < 0 ? 0 : x > 1 ? 1 : x); }
+/* A drop has its own time: something can build up before it, and no other explosion cuts it short. */
+static bool is_free(const SongMap *m, const SongRules *r, double t) {
+    for (int d = 0; d < m->ndrops; d++) {
+        float before = m->drop[d].force > r->build_least ? fmaxf(r->build, r->gap) : r->gap;
+        if (t > m->drop[d].at - before && t < m->drop[d].at + fmaxf(r->rest, r->gap)) return false;
     }
-    free(env);
+    return true;
+}
+
+/* The hardest bass hits, from the hardest one on. */
+static void blasts_of_hits(SongMap *m, const SongRules *r) {
+    int nf = m->nhit, gap = (int)(r->gap / STEP + 0.5f);
+    float *left = malloc(((size_t)nf + 1) * sizeof *left);
+    if (!left || nf < 50) { free(left); return; }
+    memcpy(left, m->hit, (size_t)nf * sizeof *left);
+    qsort(left, (size_t)nf, sizeof *left, by_size);
+    float hard = left[(int)((double)nf * 0.99)], least = 0.45f / r->ease;        /* a hard hit of this song */
+    for (int i = 0; i < nf; i++) left[i] = i < 40 || i * STEP > m->duration - 2 || !is_free(m, r, i * STEP) ? 0 : m->hit[i];
+    while (hard > 1e-4f) {
+        int best = 0;
+        for (int i = 1; i < nf; i++) if (left[i] > left[best]) best = i;
+        float size = left[best] / hard;
+        if (size < least || left[best] <= 0 || !add(m, best * STEP, 0.75f, between(r->small, r->large, (size - 0.45f) / 0.9f))) break;
+        for (int i = best - gap > 0 ? best - gap : 0; i <= best + gap && i < nf; i++) left[i] = 0;
+    }
+    free(left);
+}
+
+/* Each peak of the loudness. A peak goes up fast and is near to the loudest moment around it, so a quiet part has its own small peaks. */
+static void blasts_of_peaks(SongMap *m, const SongRules *r) {
+    enum { NEAR = 11, RISE = 25, AROUND = 150 };       /* in steps of 10 ms */
+    const float *env = m->loud;
+    int ne = m->nloud, last = -100000, mine = m->nblasts;
+    float *order = malloc(((size_t)ne + 1) * sizeof *order);
+    if (!order || ne < 200) { free(order); return; }
+    memcpy(order, env, (size_t)ne * sizeof *order);
+    qsort(order, (size_t)ne, sizeof *order, by_size);
+    float loud = order[(int)((double)ne * 0.98)], rise = 0.28f / r->ease, nearly = 0.62f / r->ease, least = 0.15f / r->ease;
     free(order);
+    for (int i = RISE; i < ne - 100 && loud > 1e-3f; i++) {
+        float low = env[i], most = 0;
+        bool top = env[i] > least * loud;
+        for (int k = i - NEAR; top && k <= i + NEAR; k++) top = k == i || (k < i ? env[k] < env[i] : env[k] <= env[i]);
+        if (!top) continue;
+        for (int k = i - RISE; k < i; k++) low = fminf(low, env[k]);
+        for (int k = i > AROUND ? i - AROUND : 0; k < i + AROUND && k < ne; k++) most = fmaxf(most, env[k]);
+        if (low > env[i] * (1 - rise) || env[i] < most * nearly || !is_free(m, r, i * LOUD_STEP)) continue;
+        float size = fminf(env[i] / loud, 1), punch = between(r->small, r->large, size * size);
+        if ((float)(i - last) * (float)LOUD_STEP < r->gap) {       /* two peaks that are too near: the harder one */
+            SongBlast *was = &m->blast[m->nblasts - 1], *before = m->nblasts - 1 > mine ? was - 1 : NULL;
+            if (env[i] > env[last] && (!before || i * LOUD_STEP - before->at >= r->gap)) *was = (SongBlast){ i * LOUD_STEP, 0.6f, punch }, last = i;
+            continue;
+        }
+        if (!add(m, i * LOUD_STEP, 0.6f, punch)) break;
+        last = i;
+    }
+}
+
+void song_blasts(SongMap *m, const SongRules *r) {
+    m->nblasts = 0;
+    if (r->on <= 0) return;
+    for (int i = 0; i < m->ndrops; i++) add(m, m->drop[i].at, m->drop[i].force, fmaxf(m->drop[i].punch, r->on == 2 ? 0.40f : 0.55f) * r->drop_size);
+    if (r->on == 2 && m->hit && r->ease > 0.01f) blasts_of_hits(m, r);
+    if (r->on == 3 && m->loud && r->ease > 0.01f) blasts_of_peaks(m, r);
     qsort(m->blast, (size_t)m->nblasts, sizeof m->blast[0], blast_by_time);
+}
+void song_map_free(SongMap *m) {
+    free(m->hit);
+    free(m->loud);
+    memset(m, 0, sizeof *m);
 }
 
 static void find_parts(const Half *h, int nh, SongMap *m) {
@@ -202,12 +235,23 @@ bool song_map(const float *mono, int n, int rate, SongMap *m) {
     }
     if (ok) {
         find_drops(bass, hit, nf, m->duration, m);
-        find_blasts(mono, n, rate, m);
         find_parts(h, nh, m);
         /* A drop near a border is that border: the form changes in the explosion. */
         for (int p = 1; p < m->nparts; p++)
             for (int d = 0; d < m->ndrops; d++)
                 if (fabs(m->part[p].start - m->drop[d].at) < 3.5) m->part[p].start = m->drop[d].at;
+    }
+    if (ok) {
+        m->hit = hit, m->nhit = nf, hit = NULL;
+        int ne = (int)(m->duration / LOUD_STEP), wide = rate / 50;
+        m->loud = calloc((size_t)ne + 1, sizeof *m->loud);
+        for (int i = 0; m->loud && i < ne; i++) {               /* the loudness of 20 ms */
+            int from = (int)(i * LOUD_STEP * rate);
+            float e = 0;
+            for (int k = from; k < from + wide && k < n; k++) e += mono[k] * mono[k];
+            m->loud[i] = sqrtf(e / (float)wide);
+        }
+        m->nloud = m->loud ? ne : 0;
     }
     free(bass);
     free(hit);

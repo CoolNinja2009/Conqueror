@@ -23,8 +23,11 @@ TEST(parts_and_drops) {
             x[i] += 0.6f * (float)(sin(6.2831853 * 55 * beat) * exp(-beat * 7)) + 0.12f * noise() * (float)exp(-fmod(t, 0.25) * 20);
         }
     }
-    SongMap m;
+    static SongMap m;
+    SongRules r = { 3, 1, 0.28f, 1, 1.9f, 0.3f, 0.3f, 0.8f, 1 };
     CHECK(song_map(x, n, RATE, &m));
+    CHECK(!m.nblasts);
+    song_blasts(&m, &r);
     printf("    %d parts, %d kinds, %d drops:", m.nparts, m.nkinds, m.ndrops);
     for (int i = 0; i < m.nparts; i++) printf(" %.1f=%d", m.part[i].start, m.part[i].kind);
     printf("\n");
@@ -48,14 +51,38 @@ TEST(parts_and_drops) {
     }
     CHECK(drops == 2 && late == 0);
     CHECK(!song_last_blast(&m, 5) && song_last_blast(&m, m.blast[1].at + 0.1) == &m.blast[1]);
+    /* The other rules. */
+    r.gap = 2;
+    song_blasts(&m, &r);
+    CHECK(m.nblasts >= 14 && m.nblasts <= 20);
+    for (int i = 1; i < m.nblasts; i++) CHECK(m.blast[i].at - m.blast[i - 1].at > 1.98);
+    r.on = 1, r.drop_size = 0.5f;
+    song_blasts(&m, &r);
+    CHECK(m.nblasts == 2 && m.blast[0].at == m.drop[0].at && m.blast[0].punch <= 0.5f);
+    r.on = 0;
+    song_blasts(&m, &r);
+    CHECK(!m.nblasts);
+    r.on = 3, r.ease = 0;
+    song_blasts(&m, &r);
+    CHECK(m.nblasts == 2);
+    SongRules mild = { 2, 1, 3.6f, 3.6f, 1.9f, 0.3f, 0.48f, 0.8f, 1 };
+    song_blasts(&m, &mild);
+    CHECK(m.nblasts >= 8 && m.nblasts <= 12);
+    for (int i = 1; i < m.nblasts; i++) CHECK(m.blast[i].at - m.blast[i - 1].at > 3.5);
+    song_map_free(&m);
     free(x);
 }
 
 TEST(short_and_silent) {
     static float x[RATE * 30];
-    SongMap m;
+    static SongMap m;
+    SongRules r = { 3, 2, 0.1f, 0, 0, 0, 0, 1, 1 };
     CHECK(song_map(x, RATE / 10, RATE, &m) && m.nparts == 1 && !m.ndrops);
-    CHECK(song_map(x, RATE * 30, RATE, &m) && m.nparts == 1 && !m.ndrops && !m.nblasts);
+    for (r.on = 0; r.on < 4; r.on++) { song_blasts(&m, &r); CHECK(!m.nblasts); }
+    song_map_free(&m);
+    CHECK(song_map(x, RATE * 30, RATE, &m) && m.nparts == 1 && !m.ndrops);
+    for (r.on = 0; r.on < 4; r.on++) { song_blasts(&m, &r); CHECK(!m.nblasts); }
+    song_map_free(&m);
 }
 
 int main(void) {
