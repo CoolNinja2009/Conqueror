@@ -1,0 +1,40 @@
+-- Starter: bars that jump with the music. Each step has a comment, so this is a good file to copy and change.
+-- Save the file while a song plays: the player shows the change at once.
+
+visualizer {
+  api = 1,                       -- always 1
+  name = "Starter",              -- the name in the list
+  author = "Conqueror",
+  bands = 48,                    -- how many parts the sound has, from 8 to 256
+  settings = {                   -- these show in Options > Visualizer
+    { id = "color",  label = "Color",      type = "color",  default = "#48A0FF" },
+    { id = "height", label = "Bar height", type = "number", min = 0.3, max = 1, default = 0.7 },
+    { id = "round",  label = "Round bars", type = "switch", default = true },
+  },
+}
+
+-- The player calls draw for each picture, about 60 times a second.
+-- The shorter side of the window is always 1000. width and height have the two sides.
+function draw()
+  background("#05060A", "#0D1424")
+
+  local count = #audio.bands
+  local margin = width * 0.08
+  local step = (width - margin * 2) / count
+  local bottom = height * 0.78
+
+  for i = 1, count do
+    local level = audio.bands[i]                       -- 0 is silent, 1 is loud. Band 1 is the lowest bass
+    local tall = 8 + level * height * 0.7 * setting.height
+    local x = margin + (i - 1) * step
+    local wide = step * 0.66
+    local radius = setting.round and wide / 2 or 0
+
+    local top = mix(setting.color, "#FFFFFF", level * 0.6)
+    rect(x, bottom - tall, wide, tall, top, radius, setting.color)                 -- the bar
+    rect(x, bottom + 10, wide, tall * 0.25, fade(setting.color, 0.18), radius)     -- its reflection
+  end
+
+  text(song.title, width / 2, height * 0.9, 34, "#FFFFFFCC", "center", width * 0.8)
+  glow(0.5 + audio.beat * 0.6)
+end

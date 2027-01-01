@@ -1,0 +1,55 @@
+-- NCS Ring: a sheet of 100,000 dots on a ball. The dots that leave the ball stay on its edge, and that is the neon ring.
+-- In the style of the NoCopyrightSounds videos. ball() uses code of spicetify-visualizer (MIT License, Copyright (c) 2026 Konsl).
+
+visualizer {
+  api = 1, name = "NCS Ring", author = "Conqueror, from a design by Konsl", bands = 64,
+  settings = {
+    { id = "color", label = "Color",        type = "color",  default = "#1CF505" },
+    { id = "place", label = "Ring",         type = "choice", choices = { "Right", "Center" }, default = "Right" },
+    { id = "react", label = "Reaction",     type = "number", min = 0.3, max = 2, default = 1 },
+    { id = "glow",  label = "Glow",         type = "number", min = 0, max = 2, default = 1 },
+    { id = "photo", label = "Cover behind", type = "switch", default = true },
+    { id = "names", label = "Song name",    type = "switch", default = true },
+  },
+}
+
+local amount, phase, seed, last = 0, 0, 1, nil
+
+function draw()
+  local tall = height > width
+  local cx = (setting.place == "Center" or tall) and width / 2 or width * 0.69
+  local cy = height * (tall and 0.42 or 0.5)
+
+  background("#020503", "#010201")
+  if setting.photo and cover.found then
+    local side = math.max(width, height) * 1.04
+    picture("cover", (width - side) / 2, (height - side) / 2, side, side, 0, 0.3)
+    rect(0, 0, width, height, fade(mix(setting.color, "#000000", 0.9), 0.5))
+  end
+
+  if song.title ~= last then       -- each song has its own pattern
+    last, seed = song.title, 1
+    for i = 1, #last do seed = (seed * 31 + last:byte(i)) % 65521 end
+  end
+  local target = clamp((0.25 * audio.level + 0.45 * audio.bass + 0.4 * audio.kick) * setting.react)
+  amount = follow(amount, target, target > amount and 0.03 or 0.13)
+  phase = phase + dt * (0.5 + amount) * 0.75
+  local edge = 420 * (0.75 + 0.25 * amount)
+  for i = 1, 24 do ring(cx, cy, edge - 6, i * i * 0.26, fade(setting.color, 0.024 * setting.glow)) end   -- the soft light around the ring
+  ball(cx, cy, 420, amount, phase, fade(setting.color, 0.6), 0.95, seed)
+
+  if setting.names and song.title ~= "" then
+    if tall or setting.place == "Center" then
+      local y = tall and cy + 520 or height * 0.94
+      text(song.title, width / 2, y, tall and 58 or 38, "#FFFFFF", "center", width * 0.86)
+      if tall then text(song.artist, width / 2, y + 62, 32, "#FFFFFFB0", "center", width * 0.86) end
+    else
+      local x, room = width * 0.09, cx - 400 - width * 0.09
+      local large = clamp(room / (utf8.len(song.title) or 20) / 0.56, 34, 74)        -- a long name is smaller
+      text(song.title, x, height * 0.49, large, "#FFFFFF", "left", room)
+      rect(x, height * 0.535, math.min(room, 260), 5, "#FFFFFF")
+      text(song.artist, x, height * 0.585, 32, "#FFFFFFC8", "left", room)
+    end
+  end
+  glow(setting.glow * 0.9)
+end

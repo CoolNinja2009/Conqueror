@@ -34,6 +34,7 @@ set(splorer_notices
     "${stb_SOURCE_DIR}/LICENSE|stb.txt"
     "${libyaml_SOURCE_DIR}/License|libyaml.txt"
     "${CMAKE_BINARY_DIR}/notices/lua.txt|Lua.txt"
+    "${CMAKE_SOURCE_DIR}/res/licenses/visualizer-ball.txt|visualizer-ball.txt"
     "${BARE_DIR}/assets/fonts/OFL.txt|Inter (OFL).txt"
     "${BARE_DIR}/assets/fonts/OFL-JetBrainsMono.txt|JetBrains Mono (OFL).txt")
 list(APPEND splorer_notices ${conq_editor_notices})   # tree-sitter, its grammars and PCRE2 (cmake/editor.cmake)

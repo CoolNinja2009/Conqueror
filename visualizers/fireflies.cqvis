@@ -1,0 +1,70 @@
+-- Fireflies: lights that fly in the wind. A hit of the drums throws out new ones.
+
+visualizer {
+  api = 1, name = "Fireflies", author = "Conqueror", bands = 32,
+  settings = {
+    { id = "warm",  label = "Color",        type = "color",  default = "#FFC24D" },
+    { id = "cold",  label = "Second color", type = "color",  default = "#4DFFC3" },
+    { id = "count", label = "Lights",       type = "number", min = 50, max = 600, step = 10, default = 280 },
+    { id = "wind",  label = "Wind",         type = "number", min = 0, max = 3, default = 1 },
+    { id = "lines", label = "Lines between lights", type = "switch", default = true },
+  },
+}
+
+local lights = {}
+
+local function new_light(x, y, speed)
+  local a = math.random() * 2 * math.pi
+  local v = speed * (0.3 + math.random())
+  return { x = x, y = y, vx = math.cos(a) * v, vy = math.sin(a) * v, age = 0, life = 3 + math.random() * 6, size = 2 + math.random() * 4, mixed = math.random() }
+end
+
+function draw()
+  trail { keep = 0.86 }
+  local want = math.floor(setting.count)
+  while #lights < want do
+    local l = new_light(math.random() * width, math.random() * height, 30)
+    l.age = math.random() * l.life
+    lights[#lights + 1] = l
+  end
+  while #lights > want do lights[#lights] = nil end
+
+  -- A hit: some of the oldest lights start again in the middle.
+  if audio.kick_now then
+    local left = want // 9
+    for i = 1, want do
+      if left > 0 and lights[i].age > lights[i].life * 0.45 then
+        lights[i] = new_light(width / 2, height / 2, 420)
+        left = left - 1
+      end
+    end
+  end
+
+  blend("add")
+  spot(width / 2, height / 2, 300 + audio.bass * 330, fade(setting.warm, 0.02 + audio.bass * 0.09))
+  local slow_down = math.exp(-dt * 1.3)
+  for i, l in ipairs(lights) do
+    l.age = l.age + dt
+    if l.age > l.life or l.x < -50 or l.y < -50 or l.x > width + 50 or l.y > height + 50 then
+      l = new_light(math.random() * width, math.random() * height, 30)
+      lights[i] = l
+    end
+    local force = (60 + audio.mid * 500) * setting.wind
+    l.vx = l.vx * slow_down + noise(l.x * 0.004, l.y * 0.004, time * 0.25) * force * dt
+    l.vy = l.vy * slow_down + noise(l.y * 0.004, l.x * 0.004 + 40, time * 0.25) * force * dt - 6 * dt
+    l.x, l.y = l.x + l.vx * dt, l.y + l.vy * dt
+    local light = math.sin(l.age / l.life * math.pi) * (0.35 + audio.level * 1.1)
+    local color = mix(setting.warm, setting.cold, l.mixed)
+    circle(l.x, l.y, l.size * (0.7 + audio.beat * 0.6), fade(color, light))
+    spot(l.x, l.y, l.size * 7, fade(color, light * 0.22))
+  end
+
+  if setting.lines then
+    for i = 1, #lights - 1, 2 do
+      local a, b = lights[i], lights[i + 1]
+      local far = math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+      if far < 210 then line(a.x, a.y, b.x, b.y, 1.5, fade(setting.cold, (1 - far / 210) * (0.1 + audio.treble * 0.7))) end
+    end
+  end
+  glow(0.9)
+end

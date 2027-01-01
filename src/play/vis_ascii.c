@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "vis_custom.h"
 #include "vis_draw.h"
 #include "vis_shaders.h"
 #include "../plat/plat.h"
@@ -129,6 +130,7 @@ static bool grid_of(const VisOpts *o, BareVec2 s, Grid *g) {
 }
 
 int vis_draw_bands(const VisOpts *opt, BareVec2 size) {
+    if (opt->style == VIS_STYLE_CUSTOM) return 64;   /* vis_script_bands has the number of a file */
     if (opt->style == VIS_STYLE_PARTICLES && vis_particles_available()) return 64;   /* the ring: 64 for each half */
     if (opt->style == VIS_STYLE_PHONK && vis_phonk_available()) return 64;
     Grid g;
@@ -335,6 +337,7 @@ void vis_ascii_draw(const VisFrame *f) {
 void vis_draw_free(void) {
     vis_particles_free();
     vis_phonk_free();
+    vis_custom_free();
     if (G.canvas) bare_image_free(G.canvas);
     if (G.levels) bare_image_free(G.levels);
     if (G.shader) bare_shader_free(G.shader);

@@ -1,0 +1,13 @@
+# open: Pulse ü.wav
+# size: 1000x900
+# export: yes
+# state: player-visualiser.conf=style=custom
+# state: player-visualizers.conf=use=field.cqvis|[field.cqvis]|color=Green
+# state: visualizers/field.cqvis=visualizer { api = 1, name = "Field", settings = { { id = "color", label = "Color", type = "color", default = "#FF0000" } } }|function draw()|  background(setting.color)|  text("Hello", width / 2, height / 2, 90, "#FFFFFF")|end
+expect image "Visualizer"
+right-click #big
+click menu-item "Export"
+expect text "My visualizers  ·  Field"
+answer-dialog "{state}/Green ü"
+click menu-item "720p"
+expect text "Video exported."

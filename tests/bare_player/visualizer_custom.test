@@ -1,0 +1,38 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=phonk|phonk-look=neon
+# file: player-visualiser.conf has style=custom
+# file: player-visualizers.conf has use=My Starter.cqvis
+# file: player-visualizers.conf matches \[starter\]\n(.*\n)*color=
+# file: player-visualizers.conf matches \[starter\]\n(.*\n)*round=
+# file: visualizers/My Starter.cqvis has name = "My Starter"
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+expect button "Phonk" selected
+click button "Shapes"
+expect radio "Halo" unchecked
+click radio "Halo"
+expect radio "Halo" checked
+expect text "Shapes  ·  Halo"
+expect text "Made by Conqueror"
+shot "visualizer_custom_halo.png"
+click radio "Starter"
+expect radio "Starter" checked
+expect radio "Halo" unchecked
+expect radio "Default" checked
+click radio "Red"
+expect radio "Red" checked
+click checkbox "Round bars"
+expect checkbox "Round bars" unchecked
+hover button "Reset this visualizer"
+expect button "Reset this visualizer"
+shot "visualizer_custom_starter.png"
+click button "Make a copy to change"
+expect text "Copied. Choose Edit to change it."
+expect button "My visualizers" selected
+expect radio "My Starter" checked
+expect button "Edit"
+expect radio "Default" checked
+expect button "Make a copy to change" count 0

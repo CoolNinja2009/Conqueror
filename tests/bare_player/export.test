@@ -9,12 +9,12 @@ click #settings
 click tab "Visualizer"
 click radio "Shadow"
 expect radio "Shadow" checked
-scroll #vis_tab to 12
-click radio "Green" in #vis_row[17]
-click radio "Nothing" in #vis_row[18]
+hover radio "Green" in #vis_row[15]
+click radio "Green" in #vis_row[15]
+click radio "Nothing" in #vis_row[16]
+click radio "Off" in #vis_row[17]
+click radio "Off" in #vis_row[18]
 click radio "Off" in #vis_row[19]
-click radio "Off" in #vis_row[20]
-click radio "Off" in #vis_row[21]
 click #opt_close
 right-click #big
 click menu-item "Export"

@@ -9,7 +9,7 @@
 #include "plat_base.h"
 #include "vis_looks.h"
 
-typedef enum VisStyle { VIS_STYLE_ASCII, VIS_STYLE_PARTICLES, VIS_STYLE_PHONK, VIS_STYLE_OFF } VisStyle;
+typedef enum VisStyle { VIS_STYLE_ASCII, VIS_STYLE_PARTICLES, VIS_STYLE_PHONK, VIS_STYLE_CUSTOM, VIS_STYLE_OFF } VisStyle;
 typedef enum VisSensitivity { VIS_SENS_AUTO, VIS_SENS_LOW, VIS_SENS_NORMAL, VIS_SENS_HIGH } VisSensitivity;
 typedef enum VisLayout { VIS_LAYOUT_SYMMETRIC, VIS_LAYOUT_LINEAR, VIS_LAYOUT_RING } VisLayout;
 typedef enum VisChars { VIS_CHARS_DENSE, VIS_CHARS_BLOCKS, VIS_CHARS_DOTS, VIS_CHARS_SIMPLE } VisChars;

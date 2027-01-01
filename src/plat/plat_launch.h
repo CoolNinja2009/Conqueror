@@ -9,6 +9,8 @@
  * dir: the working folder, or NULL. Shows no error dialog. False and the last error on failure.
  * (Windows: ShellExecuteExW with SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI.) */
 bool plat_launch_open(const PlatChar *path, const PlatChar *dir);
+/* Opens a text file in the text editor of the system: the program for its extension, else Notepad on Windows. False on failure. */
+bool plat_launch_edit(const PlatChar *path);
 
 /* Turns the computer off, as the start menu does: a program with unsaved work can stop it. False: the system refused. */
 bool plat_power_off(void);

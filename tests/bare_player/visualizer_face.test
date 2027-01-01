@@ -9,6 +9,7 @@ click tab "Visualizer"
 expect radio "Grin" checked
 expect text "Background picture"
 expect text "statue.png"
+hover button "Choose a picture…"
 expect button "Choose a picture…"
 shot "visualizer_face.png"
 click button "Remove"

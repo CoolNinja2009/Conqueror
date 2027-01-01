@@ -1,0 +1,84 @@
+-- Halo: the cover in a ring of sound, with two rings behind it that follow more slowly.
+
+visualizer {
+  api = 1, name = "Halo", author = "Conqueror", bands = 64,
+  settings = {
+    { id = "color",  label = "Color",       type = "color",  default = "#FF6A3D" },
+    { id = "color2", label = "Second color", type = "color",  default = "#8A5CFF" },
+    { id = "reach",  label = "Ring height",  type = "number", min = 0.3, max = 1.5, default = 1 },
+    { id = "dust",   label = "Dust",         type = "switch", default = true },
+    { id = "names",  label = "Song name",    type = "switch", default = true },
+  },
+}
+
+local pi = math.pi
+local POINTS = 180
+local slow, slower = {}, {}
+for i = 1, POINTS do slow[i], slower[i] = 0, 0 end
+
+local dust = {}
+for i = 1, 140 do
+  dust[i] = { a = math.random() * 2 * pi, r = 260 + math.random() * 700, size = 1.5 + math.random() * 4, v = 0.3 + math.random() }
+end
+local turn, size = 0, 1
+
+-- The level at an angle: the bass is at the top, and the right half is the mirror of the left half.
+local function level(i)
+  local u = math.abs(i / POINTS * 2 - 1)              -- 1 at the top, 0 at the bottom
+  local p = 1 + (1 - u) ^ 1.3 * (#audio.bands - 2)
+  local k = math.floor(p)
+  return lerp(audio.bands[k], audio.bands[k + 1], p - k)
+end
+
+local function closed_ring(values, r, reach, line, color)
+  local points = {}
+  for i = 1, POINTS do
+    local before, after = values[i == 1 and POINTS or i - 1], values[i == POINTS and 1 or i + 1]
+    local v = (before + values[i] * 2 + after) / 4
+    local a = i / POINTS * 2 * pi - pi / 2
+    points[#points + 1] = math.cos(a) * (r + v * reach)
+    points[#points + 1] = math.sin(a) * (r + v * reach)
+  end
+  polyline(points, line, color, true)
+end
+
+function draw()
+  background(mix("#07060B", setting.color2, 0.05), "#050509")
+  move(width / 2, height / 2 - (setting.names and song.title ~= "" and 40 or 0))
+  spot(0, 0, 760 + audio.bass * 160, fade(setting.color2, 0.16 + audio.bass * 0.16))
+
+  turn = turn + dt * (0.05 + audio.bass * 0.3)
+  if setting.dust then
+    blend("add")
+    for _, d in ipairs(dust) do
+      d.r = d.r + dt * d.v * (14 + audio.bass * 190)
+      if d.r > 1050 then d.r = 240 end
+      local a = d.a + turn * d.v * 0.5
+      circle(math.cos(a) * d.r, math.sin(a) * d.r, d.size, fade(setting.color, clamp((d.r - 240) / 200) * clamp((1050 - d.r) / 300) * 0.6))
+    end
+    blend("normal")
+  end
+
+  local now = {}
+  for i = 1, POINTS do
+    now[i] = level(i)
+    slow[i] = math.max(now[i] * 0.95, follow(slow[i], now[i], 0.14))
+    slower[i] = math.max(now[i] * 0.9, follow(slower[i], now[i], 0.34))
+  end
+  size = follow(size, 1 + audio.kick * (motion and 0.05 or 0), 0.03)
+  scale(size)
+  local r, reach = 218, 190 * setting.reach
+  closed_ring(slower, r, reach * 1.45, 5, fade(setting.color2, 0.75))
+  closed_ring(slow, r, reach * 1.2, 5, fade(setting.color, 0.85))
+  closed_ring(now, r, reach, 8, "#FFFFFF")
+
+  circle(0, 0, 208, mix(setting.color, "#08080C", 0.72), mix(setting.color2, "#08080C", 0.82))
+  picture("cover", -208, -208, 416, 416, 208)
+  ring(0, 0, 208, 4, "#FFFFFFB0")
+
+  if setting.names then
+    text(song.title, 0, 408, 38, "#FFFFFF", "center", 900)
+    text(song.artist, 0, 454, 25, "#FFFFFF99", "center", 900)
+  end
+  glow(0.75 + audio.beat * 0.35)
+end

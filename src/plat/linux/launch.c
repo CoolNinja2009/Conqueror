@@ -13,6 +13,8 @@ bool plat_launch_open(const PlatChar *path, const PlatChar *dir) {
     return ok;
 }
 
+bool plat_launch_edit(const PlatChar *path) { return plat_launch_open(path, NULL); }
+
 bool plat_power_off(void) {
     char prog[PATH_MAX];
     char *argv[] = { prog, "poweroff", NULL };

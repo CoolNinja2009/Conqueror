@@ -85,7 +85,7 @@ add_dependencies(test_disks_job disks_stub)
 set_tests_properties(disks_job PROPERTIES SKIP_RETURN_CODE 77)      # without CONQUEROR_DEV_TOOLS
 target_compile_options(test_disks PRIVATE -Wno-unused-function)     # it needs no fixture folder
 conqueror_disks_fake(test_disks_job ${CMAKE_CURRENT_SOURCE_DIR}/tests/disks_fake.c)
-conqueror_test_convert(test_covers test_vis test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
+conqueror_test_convert(test_covers test_vis test_vis_script test_vis_ffmpeg test_vedit test_vedit_cut test_vedit_export vedit_fake_ffmpeg)
 target_link_libraries(vedit_fake_ffmpeg PRIVATE conqueror_plat)
 foreach(name linux fileops linux_disks)
     add_executable(test_${name} tests/posix/test_${name}.c)

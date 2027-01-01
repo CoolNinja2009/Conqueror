@@ -1,0 +1,17 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=custom
+# state: player-visualizers.conf=use=bad.cqvis
+# state: visualizers/bad.cqvis=visualizer { api = 1, name = "Bad" }|function draw(
+# file: player-visualizers.conf has use=warp
+expect text "This visualizer has an error"
+click #settings
+click tab "Visualizer"
+expect radio "bad" checked
+expect button "Edit"
+shot "visualizer_custom_broken.png"
+click button "Shapes"
+click radio "Warp"
+expect text "This visualizer has an error" gone
+expect button "Make a copy to change"

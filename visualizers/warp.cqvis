@@ -1,0 +1,54 @@
+-- Warp: the last picture stays, grows and turns, so a few lines make a tunnel. This file shows what trail does.
+
+visualizer {
+  api = 1, name = "Warp", author = "Conqueror", bands = 32,
+  settings = {
+    { id = "shape", label = "Shape", type = "choice", choices = { "Triangle", "Square", "Hexagon", "Circle" }, default = "Hexagon" },
+    { id = "speed", label = "Speed", type = "number", min = 0, max = 2, default = 1 },
+    { id = "trail", label = "Trail", type = "number", min = 0.8, max = 0.98, default = 0.94 },
+    { id = "rainbow", label = "Colors change", type = "switch", default = true },
+    { id = "color", label = "Color", type = "color", default = "#FF3D9A" },
+  },
+}
+
+local corners = { Triangle = 3, Square = 4, Hexagon = 6, Circle = 64 }
+local angle, hue, push_out = 0, 0.85, 0
+
+function draw()
+  local calm = motion and 1 or 0.3
+  push_out = follow(push_out, audio.bass, 0.06)
+  trail {
+    keep = setting.trail,
+    zoom = 1 + (0.008 + push_out * 0.03) * setting.speed * calm,
+    turn = math.sin(time * 0.21) * 0.008 * setting.speed * calm,
+  }
+  angle = angle + dt * (0.2 + audio.mid) * setting.speed
+  hue = hue + dt * 0.03
+
+  local color = setting.rainbow and hsv(hue + audio.mid * 0.12, 0.78, 1) or setting.color
+  local other = setting.rainbow and hsv(hue + 0.45, 0.7, 1) or mix(setting.color, "#FFFFFF", 0.5)
+  move(width / 2 + noise(time * 0.3) * 60, height / 2 + noise(0, time * 0.3) * 60)
+  rotate(angle)
+
+  -- The shape: each side bends with the sound.
+  local n, points = corners[setting.shape], {}
+  local per_side = math.max(1, 96 // n)
+  for side = 0, n - 1 do
+    local a, b = side / n * 2 * math.pi, (side + 1) / n * 2 * math.pi
+    for k = 0, per_side - 1 do
+      local u = k / per_side
+      local band = audio.bands[1 + math.floor(math.abs(u * 2 - 1) * (#audio.bands - 1))]
+      local r = (110 + push_out * 70) * (1 + band * 0.75)
+      points[#points + 1] = lerp(math.cos(a), math.cos(b), u) * r
+      points[#points + 1] = lerp(math.sin(a), math.sin(b), u) * r
+    end
+  end
+  polyline(points, 5 + audio.kick * 7, fade(color, 0.35 + audio.level), true)
+
+  blend("add")
+  for i = 1, 3 do
+    local a = -angle * 2.2 + i * 2 * math.pi / 3
+    circle(math.cos(a) * (70 + audio.treble * 170), math.sin(a) * (70 + audio.treble * 170), 4 + audio.treble * 16, fade(other, 0.8))
+  end
+  glow(0.7)
+end

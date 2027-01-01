@@ -4,9 +4,10 @@
  * worker holds it only to copy a chunk and to read the requests, never in open, read or close of the source. Each
  * start request and each new source gets a new generation number: the worker drops a chunk of an old generation.
  *
- * The ffmpeg source starts ffmpeg.exe (no window, below normal priority, in a job object that ends it with this
- * process). The child gets three handles only (plat_launch_helper, as src/vedit/run.c does): NUL as standard input,
- * a pipe of 64 KB as standard output, and NUL as standard error. */
+ * The ffmpeg source starts ffmpeg.exe (no window, in a job object that ends it with this process). Its priority is
+ * normal: with a lower one it gets no processor time while a build uses all cores, and the visualiser stays still. The
+ * child gets three handles only (plat_launch_helper, as src/vedit/run.c does): NUL as standard input, a pipe of 64 KB
+ * as standard output, and NUL as standard error. */
 #include "../plat/plat_text.h"
 #include "vis_feed.h"
 #include "vis_dsp.h"
@@ -81,7 +82,9 @@ static bool needs_start(const VisFeed *f, int64_t p, int64_t prev) {
         return jump > 2 * (int64_t)f->rate;
     }
     if (f->state == VIS_FEED_ENDED && p >= f->ring_start) return false;   /* after the end: zeros */
-    return p < f->ring_start || p > f->ring_end + (int64_t)(VIS_FEED_RESTART * f->rate);
+    if (p < f->ring_start) return true;
+    /* Only a seek makes a new start after the ring. A source that is late (a busy PC) is never stopped for that: it reads much faster than the song plays. */
+    return p > f->ring_end + (int64_t)(VIS_FEED_RESTART * f->rate) && p - prev > 2 * (int64_t)f->rate;
 }
 
 static void append(VisFeed *f, const int16_t *s, int n, int64_t play_at) {
@@ -406,8 +409,7 @@ static bool ff_open(void *self, double start) {
     PlatProc *proc = NULL;
     if (ok) {
         PlatProcSpec spec = { .exe = s->exe, .cmdline = cl,
-                              .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_LOW_PRIORITY | PLAT_PROC_KILL_ON_CLOSE |
-                                       PLAT_PROC_INHERIT,
+                              .flags = PLAT_PROC_NO_WINDOW | PLAT_PROC_KILL_ON_CLOSE | PLAT_PROC_INHERIT,
                               .std_in = in, .std_out = wr, .std_err = err };
         bool create_failed = false;
         proc = plat_launch_helper(&spec, &create_failed);

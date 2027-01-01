@@ -1,0 +1,70 @@
+-- Ridges: each line is the sound of one moment. New lines start at the front and go to the horizon.
+
+visualizer {
+  api = 1, name = "Ridges", author = "Conqueror", bands = 96,
+  settings = {
+    { id = "color",  label = "Color",         type = "color",  default = "#4DE8FF" },
+    { id = "far",    label = "Color far away", type = "color",  default = "#B04DFF" },
+    { id = "height", label = "Height",        type = "number", min = 0.3, max = 2, default = 1 },
+    { id = "stars",  label = "Stars",         type = "switch", default = true },
+  },
+}
+
+local LINES, POINTS, EVERY = 30, 72, 0.055
+local lines, clock, sun = {}, 0, 0
+local stars = {}
+for i = 1, 90 do stars[i] = { math.random(), math.random() ^ 1.5, 0.8 + math.random() * 1.8, math.random() * 7 } end
+
+-- The bass is in the middle, and the two sides are the same.
+local function now()
+  local line = {}
+  for i = 1, POINTS do
+    local u = math.abs((i - 0.5) / POINTS * 2 - 1)
+    local band = 1 + math.floor(u ^ 1.25 * (#audio.bands - 1))
+    line[i] = audio.bands[band] * (1 - u ^ 3) * (0.75 + 0.25 * noise(i * 0.55, time * 1.5))
+  end
+  return line
+end
+for i = 1, LINES do
+  lines[i] = {}
+  for k = 1, POINTS do lines[i][k] = 0 end
+end
+
+function draw()
+  local horizon = height * 0.44
+  background("#04040B", "#0B0718")
+  if setting.stars then
+    for _, s in ipairs(stars) do
+      circle(s[1] * width, s[2] * horizon, s[3], fade("#FFFFFF", 0.35 + 0.3 * noise(s[4], time * 0.8) + audio.treble * 0.5))
+    end
+  end
+
+  sun = follow(sun, audio.bass, 0.08)
+  spot(width / 2, horizon, 420 + sun * 130, fade(setting.far, 0.5))
+  circle(width / 2, horizon, 135 + sun * 30, mix(setting.far, "#FFFFFF", 0.35), setting.far)
+
+  clock = clock + (song.paused and 0 or dt)
+  while clock > EVERY do
+    clock = clock - EVERY
+    table.insert(lines, 1, now())
+    lines[LINES + 1] = nil
+  end
+
+  -- From the back to the front, so a near ridge hides the ridges behind it.
+  for i = LINES, 1, -1 do
+    local depth = (i - 1 + clock / EVERY) / LINES                 -- 0 near, 1 at the horizon
+    local near = (1 - depth) ^ 2.2
+    local y = horizon + (height * 1.02 - horizon) * near
+    local half = width * (0.34 + 0.5 * near)
+    local tall = (40 + 330 * near) * setting.height
+    local points = {}
+    for k = 1, POINTS do
+      points[k * 2 - 1] = width / 2 + ((k - 1) / (POINTS - 1) * 2 - 1) * half
+      points[k * 2] = y - lines[i][k] * tall
+    end
+    local color = mix(setting.color, setting.far, depth)
+    area(points, height, "#07060F")                              -- the dark ground hides the sun too
+    polyline(points, 1.4 + 3.4 * near, fade(color, clamp(1.15 - depth)))
+  end
+  glow(0.7 + audio.beat * 0.3)
+end

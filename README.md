@@ -206,6 +206,7 @@ Open a group to see what is in it. [features.md](docs/notes/features.md) has the
   Right-click the visualiser, choose Export, then choose the video quality (or Vertical, for a phone) and a new file name.
   Keep the player open until the export ends. The video includes the full song and the visualiser settings you chose.
   The player uses GPU encoding when available. The progress display shows which encoder is running.
+- Make your own visualiser and share it as one `.cqvis` file. The guide is [docs/visualizer-sdk](docs/visualizer-sdk/README.md).
 - Cover art for songs.
 - Games (`:games`) shows your installed games, their size, their mods and saved games, and the play time. You can add
   a game by hand. Covers come from the Steam store, and a switch in Settings stops that.

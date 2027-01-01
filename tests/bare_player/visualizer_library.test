@@ -1,0 +1,39 @@
+# open: Music
+# args: --playlist-start=0
+# size: 1000x900
+# state: player-visualiser.conf=style=ascii
+# state: visualizers/Neon/wave.cqvis=visualizer { api = 1, name = "Wave" }|function draw() background("#102030") end
+# file: player-visualiser.conf has style=custom
+# file: player-visualiser.conf has particles-ring=dots
+# file: player-visualizers.conf has use=Neon/wave.cqvis
+expect image "Visualizer"
+click #settings
+click tab "Visualizer"
+expect button "ASCII" selected
+expect radio "Symmetric" checked
+click radio "Left to right"
+expect text "ASCII  ·  Left to right"
+click button "3D"
+expect radio "Line" unchecked
+click radio "Dots" in #vis_items
+expect text "3D  ·  Dots"
+hover text "Bass sensitivity"
+expect text "Bass sensitivity"
+click button "NCS"
+click radio "NCS Ring"
+expect text "NCS  ·  NCS Ring"
+hover text "Reaction"
+expect text "Reaction"
+shot "visualizer_library_ncs.png"
+click button "Neon"
+click radio "Wave"
+expect button "Edit"
+click checkbox "Show the visualizer"
+expect text "Library" count 0
+click checkbox "Show the visualizer"
+expect text "Neon  ·  Wave"
+expect radio "Wave" checked
+click button "Phonk"
+expect radio "Wave" count 0
+expect radio "Neon" unchecked
+shot "visualizer_library_phonk.png"
