@@ -541,7 +541,7 @@ int main(int argc, char **argv) {
         loud += ((on ? 0.25f + 0.75f * power : 0.1f) - loud) * (1 - expf(-dt * 1.5f));
 
         /* The plan of the song. */
-        float hole = 0, since = 100, force = 0, punch = 0;
+        float hole = 0, since = 100, force = 0, punch = 0, room = 10;
         int builds = 0, burst = 0;
         if (s) {
             Piece p = piece_at(s, t);
@@ -549,7 +549,7 @@ int main(int argc, char **argv) {
             const SongDrop *next = song_next_drop(&s->map, t);
             const SongBlast *last = song_last_blast(&s->map, t);
             if (next && next->force > 0.3f && on) hole = ease(1 - (float)(next->at - t) / 1.9f);
-            if (last) since = (float)(t - last->at), force = last->force, punch = last->punch;
+            if (last) since = (float)(t - last->at), force = last->force, punch = last->punch, room = last + 1 < s->map.blast + s->map.nblasts ? (float)(last[1].at - last->at) : 10;
             /* What comes before a drop, and how each explosion goes: the next one is different. */
             unsigned h = song_hash(s);
             if (next) builds = (int)((h / 11 + (unsigned)(next - s->map.drop) * (3 + h % 2 * 2)) % BUILD_KINDS);
@@ -577,7 +577,7 @@ int main(int argc, char **argv) {
             SwarmIn in = {
                 .w = (int)(size.x * scale + 0.5f), .h = (int)(size.y * scale + 0.5f), .side_x = SIDES[count][0], .side_y = SIDES[count][1],
                 .dt = speed_dt, .time = moved, .level = audio.level, .peak = audio.peak, .bass = audio.bass, .kick = audio.kick, .beat = audio.beat,
-                .loud = loud, .treble = treble, .form = form >= 0 ? form : plan_form, .next = form >= 0 ? (form + 1) % form_count() : next_form, .wait = A.silent, .quick = named > 0, .build = builds, .burst = burst, .punch = punch, .fast = since < 1.5f && force > 0.3f, .again = again,
+                .loud = loud, .treble = treble, .form = form >= 0 ? form : plan_form, .next = form >= 0 ? (form + 1) % form_count() : next_form, .wait = A.silent, .quick = named > 0, .build = builds, .burst = burst, .punch = punch, .room = room, .fast = since < 1.5f && force > 0.3f, .again = again,
                 .seed = s ? (float)(strlen(s->title) % 17) : 3, .hole = hole, .since = since, .force = force, .yaw = yaw, .pitch = pitch, .far = far,
                 .mouse_x = m.x / fmaxf(size.x, 1) * 2 - 1, .mouse_y = 1 - m.y / fmaxf(size.y, 1) * 2, .pull = pull, .skin = skin_now,
                 .cover_colours = A.have_colours ? (const float (*)[3])A.cover_colours : NULL, .cover = A.cover,

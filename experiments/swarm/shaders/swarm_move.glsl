@@ -24,7 +24,7 @@ layout(set = 2, binding = 0) uniform Params {
     vec4 drop;      // the black hole (0 to 1), seconds since the explosion, its force, what builds up + 16 * how it explodes
     vec4 mouse;     // a point on the line of the mouse, its force
     vec4 mouse_way; // the direction of the line, the row of the sound now
-    vec4 extra;     // points in words, treble, 1: put all particles into the form, its punch
+    vec4 extra;     // points in words, treble, seconds from this explosion to the next one (-1: put all particles into the form), its punch
     vec4 style[10]; // ShapeStyle of the old shape and of the new one
 };
 const int ROWS = 160;
@@ -303,16 +303,17 @@ void main() {
         want = mix(want, disc, hole * hole * (3.0 - 2.0 * hole));
     }
 
-    if (extra.z > 0.5) { p = want; v = vec3(0.0); }
+    if (extra.z < 0.0) { p = want; v = vec3(0.0); }
     bool form_part = who < 0.76, dust = who > 0.94;
     float k = form_part ? 30.0 : dust ? 0.5 : 5.0, damp = form_part ? 7.5 : dust ? 1.1 : 2.8;
     float drawn = float(form.y > 8.5);                     // a shape of the library has fine lines: a stronger spring, less flow
     k *= 1.0 + 1.9 * drawn, damp *= 1.0 + 0.7 * drawn;
     k *= 1.0 - 0.80 * flow;
     k = mix(k, 42.0, hole);
-    float punch = extra.w, since = drop.y, calm = mix(1.0, smoothstep(0.15, mix(0.7, 1.75, punch), since), smoothstep(0.0, 0.12, drop.z) * mix(0.72, 1.0, punch));   // after an explosion the springs come back slowly
-    k *= mix(0.03, 1.0, calm);
-    damp *= mix(0.35, 1.0, calm);
+    float punch = extra.w, since = drop.y, room = max(extra.z, 0.2), tight = 1.0 - smoothstep(0.45, 1.9, room);   // tight: the next explosion comes soon, so all goes faster
+    float calm = mix(1.0, smoothstep(min(0.15, room * 0.16), min(mix(0.7, 1.75, punch), room * 0.62), since), smoothstep(0.0, 0.12, drop.z) * mix(0.72, 1.0, punch));   // after an explosion the springs come back slowly
+    k *= mix(0.03, 1.0 + 1.3 * tight, calm);
+    damp *= mix(0.35, 1.0 + 0.5 * tight, calm);
 
     float held = hole * hole * (3.0 - 2.0 * hole);
     vec3 acc = (want - p) * k + (orbit * damp + inward) * held;
@@ -335,13 +336,13 @@ void main() {
     acc += out_way * hits.y * (form_part ? 2.5 : 7.0) * own * exp(-l * 0.5);
 
     // The explosion: a shell of pressure that moves out. Only a very hard drop goes all the way out, and fast; a light one is a small, slow burst.
-    float wave = since * mix(2.2, 5.8, punch), shell = exp(-pow((l - wave) * 2.2, 2.0)) * exp(-since * mix(2.6, 1.3, punch));
+    float wave = since * mix(2.2, 5.8, punch) * (1.0 + 0.7 * tight), shell = exp(-pow((l - wave) * 2.2, 2.0)) * exp(-since * mix(2.6, 1.3, punch));
     vec3 blow = out_way;
     if (burst == 1) blow = normalize(p * vec3(1.0, 0.10, 1.0) + 1e-4) * 1.25;                                   // a ring
     else if (burst == 2) blow = normalize(vec3(p.x * 0.55, abs(p.y) + 0.9 * l, p.z * 0.55) + 1e-4) * 1.1;       // a fountain
     else if (burst == 3) blow = out_way * 0.75 + normalize(vec3(-p.z, 0.0, p.x) + 1e-4) * 0.95;                 // a spiral
     else if (burst == 4) blow = normalize(vec3(p.x * (1.0 + 1.1 * l / (abs(p.x) + 0.25 * l + 0.05)), p.y * 0.7, p.z * 0.7) + 1e-4) * 1.1;   // to two sides
-    acc += (blow + 0.35 * curl(p * 2.0 + form.w)) * shell * smoothstep(0.0, 0.5, drop.z) * mix(16.0, 100.0, punch * punch) * (0.35 + own);
+    acc += (blow + 0.35 * curl(p * 2.0 + form.w)) * shell * smoothstep(0.0, 0.5, drop.z) * mix(16.0, 100.0, punch * punch) * (1.0 + 0.8 * tight) * (0.35 + own);
 
     if (mouse.w != 0.0) {
         vec3 to = mouse.xyz + mouse_way.xyz * dot(p - mouse.xyz, mouse_way.xyz) - p;
@@ -359,7 +360,7 @@ void main() {
     float shine = e * e * (0.6 + 1.4 * own) + shine_more;
     if (own > 0.985) shine += 3.5 * extra.y * step(0.55, fract(own * 9173.0 + floor(t * 11.0) * 0.618));    // sparks of the treble
     hot = mix(hot, shine, 1.0 - exp(-dt * (shine > hot ? 26.0 : 5.0)));
-    if (extra.z > 0.5) hot = 0.0;
+    if (extra.z < 0.0) hot = 0.0;
     if (any(isnan(p)) || any(isnan(v))) { p = want; v = vec3(0.0); hot = 0.0; }
 
     imageStore(o_pos, px, vec4(p, min(hot, 15.9) + 16.0 * floor(clamp(mix(tone0, tone1, m), 0.0, 1.0) * 250.0)));

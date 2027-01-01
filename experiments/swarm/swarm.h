@@ -29,6 +29,7 @@ typedef struct SwarmIn {
     float hole;                   /* 0 to 1: how near the drop is */
     int build, burst;             /* what comes before the drop (SwarmBuild), and how the last one explodes (0 to 4) */
     float since, force;           /* seconds since the last explosion, its force */
+    float room;                   /* seconds from the last explosion to the next one: the form must be back before it */
     float punch;                  /* 0 to 1: how far and how fast the last explosion goes */
     float yaw, pitch, far;        /* the camera: angles, and how far (1: normal) */
     float mouse_x, mouse_y;       /* -1 to 1 */

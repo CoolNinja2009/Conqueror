@@ -35,18 +35,19 @@ TEST(parts_and_drops) {
     CHECK(m.part[1].power > 0.9f && m.part[0].power < 0.1f);
     CHECK(song_part_at(&m, 0) == 0 && song_part_at(&m, 25) == 1 && song_part_at(&m, 79) == 3);
     CHECK(song_next_drop(&m, 21) == &m.drop[1] && !song_next_drop(&m, 70));
-    /* Explosions: each drop, more of them while the drums play, none in the quiet parts, and time between them. */
-    CHECK(m.nblasts >= 8 && m.nblasts <= 12);
-    int drops = 0;
+    /* Explosions: each drop and each beat (one in half a second), none in the quiet parts, the build-up or the first second of a drop. */
+    printf("    %d explosions\n", m.nblasts);
+    CHECK(m.nblasts >= 70 && m.nblasts <= 78);
+    int drops = 0, late = 0;
     for (int i = 0; i < m.nblasts; i++) {
-        double t = m.blast[i].at;
-        drops += t == m.drop[0].at || t == m.drop[1].at;
+        double t = m.blast[i].at, beat = fmod(t + 0.02, 0.5);
+        bool drop = t == m.drop[0].at || t == m.drop[1].at;
+        drops += drop, late += !drop && beat > 0.08;
         CHECK((t > 19.8 && t < 40.2) || t > 59.8);
-        CHECK(i == 0 || t - m.blast[i - 1].at > 3.5);
-        CHECK(m.blast[i].punch >= 0.4f && m.blast[i].punch <= 1);
+        CHECK(i == 0 || t - m.blast[i - 1].at > 0.27);
     }
-    CHECK(drops == 2);
-    CHECK(!song_last_blast(&m, 5) && song_last_blast(&m, m.blast[1].at + 1) == &m.blast[1]);
+    CHECK(drops == 2 && late == 0);
+    CHECK(!song_last_blast(&m, 5) && song_last_blast(&m, m.blast[1].at + 0.1) == &m.blast[1]);
     free(x);
 }
 

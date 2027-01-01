@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-enum { SONG_PARTS = 64, SONG_DROPS = 64, SONG_BLASTS = 512 };
+enum { SONG_PARTS = 64, SONG_DROPS = 64, SONG_BLASTS = 4096 };
 
 typedef struct SongPart {
     double start;      /* seconds */
@@ -21,7 +21,7 @@ typedef struct SongDrop {
     float punch;       /* 0 to 1: 1 only for a drop that hits very hard in this song and by itself. It sets the size and the speed of the explosion */
 } SongDrop;
 
-/* An explosion: each drop, and the hardest bass hits between the drops. */
+/* An explosion: each drop, and each peak of the loudness between the drops. */
 typedef struct SongBlast {
     double at;
     float force, punch;     /* as in SongDrop */

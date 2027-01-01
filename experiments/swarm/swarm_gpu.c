@@ -210,7 +210,8 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
     yaw += dy * smooth;
     pitch += (pitch_of(S.form) + 0.10f * sinf(t * 0.13f) - pitch) * smooth;
     float ya = yaw + in->yaw, pi = clampf(pitch + in->pitch, -1.5f, 1.5f);
-    float boom = in->force * (0.15f + 0.95f * in->punch * in->punch);
+    float rare = clampf(in->room / 1.6f, 0, 1);        /* many explosions in a short time: the picture does not flash or shake with each one */
+    float boom = in->force * (0.15f + 0.95f * in->punch * in->punch) * rare * rare;
     float aspect = (float)S.w / (float)S.h, fit = aspect < 1.25f ? 1.25f / aspect : 1;
     float far = S.far * in->far * fit * (1 - 0.035f * S.kick_zoom) * (1 + 0.16f * boom * expf(-in->since * 2.0f));
     float shake = boom * expf(-in->since * 3.2f) * 0.05f;
@@ -229,7 +230,7 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
     float mv[17][4] = {
         { (float)S.sx, (float)S.sy, dt, t }, { (float)S.old, (float)S.form, S.change, in->seed }, { in->bass, in->kick, in->beat, in->loud },
         { in->hole, in->since, in->force, (float)(in->build + 16 * in->burst) }, { eye[0], eye[1], eye[2], mouse_force }, { ray[0] / rl, ray[1] / rl, ray[2] / rl, (float)S.row },
-        { (float)S.nwords, in->treble, S.fresh ? 1.0f : 0.0f, in->punch } };
+        { (float)S.nwords, in->treble, S.fresh ? -1.0f : in->room, in->punch } };
     const struct Slot *was = slot_of(S.old), *is = slot_of(S.form);
     if (was) memcpy(mv[7], &was->style, sizeof was->style);
     if (is) memcpy(mv[12], &is->style, sizeof is->style);
