@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Conqueror VERSION 1.1.1 LANGUAGES C)
+project(Conqueror VERSION 1.1.2 LANGUAGES C)
 
 # A test release before <version> has a label: "beta", "rc.2". The setup program, `--version` and the dialog DLL then have the name
 # <version>-<label>. The DLL needs it: an app can have the DLL of the beta loaded while the final version installs its own.
