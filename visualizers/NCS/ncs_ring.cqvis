@@ -1,41 +1,19 @@
--- NCS Ring: a neon ring that swells to the inside with the bass, over a ball of dots. In the style of the NoCopyrightSounds videos.
+-- NCS Ring: a sheet of 100,000 dots on a ball. The dots that leave the ball stay on its edge, and that is the neon ring.
+-- In the style of the NoCopyrightSounds videos. ball() uses code of spicetify-visualizer (MIT License, Copyright (c) 2026 Konsl).
 
 visualizer {
-  api = 1, name = "NCS Ring", author = "Conqueror", bands = 64,
+  api = 1, name = "NCS Ring", author = "Conqueror, from a design by Konsl", bands = 64,
   settings = {
-    { id = "color", label = "Color",        type = "color",  default = "#3DFF08" },
+    { id = "color", label = "Color",        type = "color",  default = "#1CF505" },
     { id = "place", label = "Ring",         type = "choice", choices = { "Right", "Center" }, default = "Right" },
-    { id = "swell", label = "Swell",        type = "number", min = 0.3, max = 2, default = 1 },
-    { id = "dots",  label = "Ball of dots", type = "switch", default = true },
+    { id = "react", label = "Reaction",     type = "number", min = 0.3, max = 2, default = 1 },
+    { id = "glow",  label = "Glow",         type = "number", min = 0, max = 2, default = 1 },
     { id = "photo", label = "Cover behind", type = "switch", default = true },
     { id = "names", label = "Song name",    type = "switch", default = true },
   },
 }
 
-local pi, cos, sin = math.pi, math.cos, math.sin
-local PARTS, ROWS, COLUMNS = 360, 44, 62
-local thick = {}
-for i = 1, PARTS do thick[i] = 0 end
-local size, swell, wave, clock = 1, 0, 0, 0
-
--- The dots of a ball with its poles at the left and the right. Only the half that we see.
-local ball = {}
-for row = 1, ROWS do
-  for column = 1, COLUMNS do
-    local a, b = (row - 0.5) / ROWS * pi, column / (COLUMNS + 1) * pi
-    local x, y, z = cos(b), sin(b) * cos(a), sin(b) * sin(a)
-    ball[#ball + 1] = { x, y, z }
-  end
-end
-
-local flecks = {}
-for i = 1, 70 do flecks[i] = { math.random() * 2 * pi, math.random() ^ 0.5, 0.2 + math.random() * 0.6, math.random() * 9 } end
-
-local function band(from, to)
-  local sum = 0
-  for i = from, to do sum = sum + audio.bands[i] end
-  return sum / (to - from + 1)
-end
+local amount, phase, seed, last = 0, 0, 1, nil
 
 function draw()
   local tall = height > width
@@ -49,42 +27,16 @@ function draw()
     rect(0, 0, width, height, fade(mix(setting.color, "#000000", 0.9), 0.5))
   end
 
-  clock = clock + dt * (0.35 + audio.level * 0.9)
-  size = follow(size, 1 + (motion and audio.kick * 0.1 or audio.kick * 0.03) + audio.bass * 0.05, 0.035)
-  swell = follow(swell, audio.bass, audio.bass > swell and 0.02 or 0.12)
-  wave = follow(wave, clamp(band(6, 40) * 1.5), 0.1)
-  local r = 345 * size
-  spot(cx, cy, r * 1.9, fade(setting.color, 0.06 + swell * 0.07))
-
-  push()
-  move(cx, cy)
-  -- The ball: the sound pushes each dot to the middle, in waves.
-  if setting.dots and wave > 0.02 then
-    for _, p in ipairs(ball) do
-      local n = noise(p[1] * 1.7 + clock * 0.5, p[2] * 1.7, p[3] * 1.7 + clock)
-      local push_in = clamp(n + 0.25) * wave * 0.75
-      local k = r * (1 - push_in)
-      local shine = clamp(push_in * 2.6) * (0.35 + 0.65 * (1 - p[3]))
-      if shine > 0.04 then circle(p[1] * k, p[2] * k, 1.5 + (1 - p[3]) * 0.9, fade(setting.color, shine)) end
-    end
+  if song.title ~= last then       -- each song has its own pattern
+    last, seed = song.title, 1
+    for i = 1, #last do seed = (seed * 31 + last:byte(i)) % 65521 end
   end
-  for _, f in ipairs(flecks) do
-    local d = f[2] * r * 0.95
-    circle(cos(f[1] + clock * f[3] * 0.3) * d, sin(f[1] + clock * f[3] * 0.3) * d, 1.6, fade(setting.color, clamp(noise(f[4], time * f[3]) * 1.2) * 0.7))
-  end
-
-  -- The ring: its outer edge is a circle, and its inner edge has slow waves that the bass makes larger.
-  for i = 1, PARTS do
-    local a = i / PARTS * 2 * pi
-    local n = noise(cos(a) * 1.9 + 4, sin(a) * 1.9 + clock * 0.45, clock * 0.8)
-    local m = noise(cos(a) * 4.5, sin(a) * 4.5 + 7, clock * 1.4)
-    local target = 13 + (6 + swell * 64) * setting.swell * clamp(0.35 + n * 1.1 + m * 0.35) ^ 1.3
-    thick[i] = follow(thick[i], target, 0.03)
-    local inner, c, s = r - thick[i], cos(a), sin(a)
-    line(c * (inner + 5), s * (inner + 5), c * (r - 5), s * (r - 5), 10, setting.color)
-  end
-  ring(0, 0, r - 4, 9, mix(setting.color, "#FFFFFF", audio.beat * 0.15))
-  pop()
+  local target = clamp((0.25 * audio.level + 0.45 * audio.bass + 0.4 * audio.kick) * setting.react)
+  amount = follow(amount, target, target > amount and 0.03 or 0.13)
+  phase = phase + dt * (0.5 + amount) * 0.75
+  local edge = 420 * (0.75 + 0.25 * amount)
+  for i = 1, 24 do ring(cx, cy, edge - 6, i * i * 0.26, fade(setting.color, 0.024 * setting.glow)) end   -- the soft light around the ring
+  ball(cx, cy, 420, amount, phase, fade(setting.color, 0.6), 0.95, seed)
 
   if setting.names and song.title ~= "" then
     if tall or setting.place == "Center" then
@@ -99,5 +51,5 @@ function draw()
       text(song.artist, x, height * 0.585, 32, "#FFFFFFC8", "left", room)
     end
   end
-  glow(1.1 + audio.beat * 0.25)
+  glow(setting.glow * 0.9)
 end

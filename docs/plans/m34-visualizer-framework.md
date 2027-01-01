@@ -37,6 +37,12 @@ Options > Visualizer has one library for all visualisers. It has lists that open
 - "My visualizers" and the lists of the user (folders in the folder of the user) come last.
 - `player-visualiser.conf` keeps its keys, so the choice of an older version stays.
 
+## The ball of dots
+
+`ball()` is the one shape that the graphics card moves (`vis_ball.glsl`). The ring of the NCS videos is not a line: it is a flat sheet of about 100,000 dots that
+noise moves, and each dot that leaves the ball stays on its edge. Lua can't move so many dots in each frame, and a ring of lines looked cheap. The movement and its
+numbers are from spicetify-visualizer (MIT, `res/licenses/visualizer-ball.txt`, also in the setup program).
+
 ## Safety
 
 - The file gets only parts of the base, `math`, `string`, `table` and `utf8` libraries. There is no file, network, program or `load`.

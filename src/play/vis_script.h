@@ -18,6 +18,8 @@ enum {
     VIS_SCRIPT_CHOICES = 8,
     VIS_SCRIPT_SHAPES = 20000,        /* in one frame */
     VIS_SCRIPT_TEXTS = 32,
+    VIS_SCRIPT_BALLS = 4,             /* each has up to VIS_BALL_SIDE x VIS_BALL_SIDE dots, which the graphics card moves (vis_ball.glsl) */
+    VIS_BALL_SIDE = 322,
     VIS_SCRIPT_WAVE = 512,            /* values of audio.wave */
     VIS_SCRIPT_VALUES = 2048          /* bytes of all saved settings of one visualiser */
 };
@@ -34,7 +36,8 @@ typedef struct VisSetting {
 } VisSetting;
 
 /* One shape: five vec4 values, an instance of vis_shape.glsl. All positions are units (the shorter side of the window is 1000). */
-typedef enum VisShapeKind { VIS_SHAPE_BOX, VIS_SHAPE_ARC, VIS_SHAPE_QUAD, VIS_SHAPE_SOFT, VIS_SHAPE_PICTURE, VIS_SHAPE_TEXT, VIS_SHAPE_FILL } VisShapeKind;
+typedef enum VisShapeKind { VIS_SHAPE_BOX, VIS_SHAPE_ARC, VIS_SHAPE_QUAD, VIS_SHAPE_SOFT, VIS_SHAPE_PICTURE, VIS_SHAPE_TEXT, VIS_SHAPE_FILL, VIS_SHAPE_BALL } VisShapeKind;
+/* ball: a has the centre, the radius at the amount 1 and the amount; b has the phase, the size of a dot, the seed and the dots of one side. */
 typedef struct VisShape {
     float a[4];   /* box, picture: the centre, half the size. arc: the centre, the radius, half the width. quad: corners 1 and 2 */
     float b[4];   /* box: the corner radius, the width of the line (0: filled), the cosine and the sine of the turn. arc: the middle angle, half the

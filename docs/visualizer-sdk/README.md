@@ -126,12 +126,22 @@ A later shape covers an earlier one. A value in [brackets] is optional. `color2`
 | `ring(x, y, r, line, color)` | A circle line |
 | `arc(x, y, r, line, from, to, color)` | A part of a ring. Angles are in radians: 0 is right, and they go clockwise |
 | `spot(x, y, r, color)` | A soft light that fades to its edge |
+| `ball(x, y, r, amount, phase, color, [dot], [seed], [side])` | A ball of 103,684 dots, as in the NCS videos. The dots that leave the ball become a thick ring. See below |
 | `line(x1, y1, x2, y2, w, color, [color2])` | A line with round ends |
 | `polyline(points, w, color, [closed])` | A line through `{ x1, y1, x2, y2, ... }` |
 | `polygon(points, color)` | A filled shape. Use it for shapes without a deep notch |
 | `area(points, base_y, color, [color2])` | The area between a line of points and the height `base_y` |
 | `text(words, x, y, size, color, [align], [max_width])` | `align` is `"left"`, `"center"` or `"right"` |
 | `picture("cover", x, y, w, h, [radius], [opacity])` | The cover of the song. Without a cover it draws nothing |
+
+The graphics card moves the dots of `ball`, so it costs your script almost nothing:
+
+- `r` is the radius at the full `amount`. The ball is 75% of that at 0.
+- `amount` is how much the sound pushes the dots, 0 to 1. Use `follow` with the bass, so it moves softly.
+- `phase` is the time of the waves. Add a little in each picture, and more when the song is loud.
+- `dot` is the size of a dot (1 is normal). `seed` gives a different pattern. `side` is the number of dots on one side of the sheet, 322 at most.
+
+The movement is from [spicetify-visualizer](https://github.com/Konsl/spicetify-visualizer) by Konsl (MIT License).
 
 ### Effects
 
@@ -193,6 +203,7 @@ Lua's `math` and `utf8` are complete. `string` has no patterns (`find`, `match`,
 | Limit | Value |
 |---|---|
 | The file | 256 KB |
+| Balls in a picture | 4 |
 | Shapes in a picture | 20,000. Each part of a `polyline` or an `area` is one or two shapes |
 | Texts in a picture | 32 |
 | Memory | 32 MB |

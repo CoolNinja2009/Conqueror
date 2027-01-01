@@ -711,7 +711,7 @@ step with mpv. The visualiser reads the samples through the bundled ffmpeg. For 
 entry and an EDL, it shows an idle animation. The *Visualiser* tab of Ctrl+comma sets the style and options.
 [player-visualiser.md](player-visualiser.md) has the technical detail.
 
-All visualisers are in one library with lists: ASCII, 3D, Phonk, NCS (a neon ring), Shapes and the lists of the user. Anybody can make one. One is a `.cqvis` file: a small Lua program that gets the sound and draws shapes, without
+All visualisers are in one library with lists: ASCII, 3D, Phonk, NCS (a ring of 100,000 dots), Shapes and the lists of the user. Anybody can make one. One is a `.cqvis` file: a small Lua program that gets the sound and draws shapes, without
 access to files or the internet. Six are built-in. The player copies one for the user to change, and shows each change when the file is saved.
 Own settings of a file show in the tab, and an export has the visualiser too. The guide is [docs/visualizer-sdk](../visualizer-sdk/README.md).
 

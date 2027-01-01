@@ -307,6 +307,22 @@ static int l_spot(lua_State *L) {   /* x, y, r, colour */
     float r = fabsf(number(L, 3));
     return finish(s, box(L, s, VIS_SHAPE_SOFT, number(L, 1) - r, number(L, 2) - r, r * 2, r * 2, r, colour_at(L, 4)));
 }
+static int l_ball(lua_State *L) {   /* x, y, r, amount, phase, colour, size of a dot, seed, dots of one side */
+    VisScript *s = drawing(L);
+    int balls = 0;
+    for (int i = 0; i < s->scene.nshapes; i++) balls += s->shapes[i].k[0] == VIS_SHAPE_BALL;
+    if (balls >= VIS_SCRIPT_BALLS) luaL_error(L, "A frame can have %d balls at most.", VIS_SCRIPT_BALLS);
+    VisShape *v = shape(L, s, VIS_SHAPE_BALL, colour_at(L, 6));
+    double seed = luaL_optnumber(L, 8, 0);
+    place(s, number(L, 1), number(L, 2), v->a);
+    v->a[2] = fabsf(number(L, 3)) * s->turn.s;
+    v->a[3] = fminf(fmaxf(number(L, 4), 0), 1);
+    v->b[0] = number(L, 5);
+    v->b[1] = fminf(fmaxf((float)luaL_optnumber(L, 7, 1), 0), 20);
+    v->b[2] = isfinite(seed) ? (float)fmod(fabs(seed), 65536) : 0;
+    v->b[3] = fminf(fmaxf((float)luaL_optnumber(L, 9, VIS_BALL_SIDE), 2), VIS_BALL_SIDE);
+    return finish(s, v);
+}
 static int l_arc(lua_State *L) {   /* x, y, r, line, from, to, colour */
     VisScript *s = drawing(L);
     VisShape *v = shape(L, s, VIS_SHAPE_ARC, colour_at(L, 7));
@@ -698,7 +714,7 @@ static int open_all(lua_State *L) {
     static const luaL_Reg own[] = {
         { "visualizer", l_visualizer }, { "rgb", l_rgb }, { "hsv", l_hsv }, { "mix", l_mix }, { "fade", l_fade }, { "clamp", l_clamp }, { "lerp", l_lerp },
         { "follow", l_follow }, { "noise", l_noise }, { "background", l_background }, { "rect", l_rect }, { "outline", l_outline }, { "circle", l_circle },
-        { "ring", l_ring }, { "spot", l_spot }, { "arc", l_arc }, { "line", l_line }, { "polyline", l_polyline }, { "polygon", l_polygon }, { "area", l_area },
+        { "ring", l_ring }, { "spot", l_spot }, { "ball", l_ball }, { "arc", l_arc }, { "line", l_line }, { "polyline", l_polyline }, { "polygon", l_polygon }, { "area", l_area },
         { "text", l_text }, { "picture", l_picture }, { "push", l_push }, { "pop", l_pop }, { "move", l_move }, { "rotate", l_rotate }, { "scale", l_scale },
         { "blend", l_blend }, { "glow", l_glow }, { "trail", l_trail }, { NULL, NULL },
     };

@@ -89,6 +89,7 @@ bare_add_shaders(conq_vis_draw OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/src/play/gener
     src/play/shaders/vis_zoom.glsl
     src/play/shaders/vis_shape.glsl
     src/play/shaders/vis_trail.glsl
+    src/play/shaders/vis_ball.glsl
 )
 
 # The controller (vis.c) and the tab (vis_ui.c) are parts of the player.

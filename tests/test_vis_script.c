@@ -48,6 +48,22 @@ TEST(start) {
     HAS(BODY("error({})"), "no text");
 }
 
+TEST(ball) {
+    VisScript *s = load(BODY("ball(100, 200, 300, 4, 2.5, \"#fff\") ball(1, 2, 3, -1, 0, \"#fff\", 2, 70000, 9999) circle(1, 1, 1, \"#fff\")"));
+    const VisScene *c = s ? draw(s, 1) : NULL;
+    CHECK(c && c->nshapes == 3);
+    if (c) {
+        const VisShape *a = &c->shapes[0], *b = &c->shapes[1];
+        CHECK((int)a->k[0] == VIS_SHAPE_BALL && a->a[0] == 100 && a->a[2] == 300 && a->a[3] == 1);
+        CHECK(a->b[0] == 2.5f && a->b[1] == 1 && a->b[3] == VIS_BALL_SIDE);
+        CHECK(b->a[3] == 0 && b->b[1] == 2 && b->b[2] == 70000 - 65536 && b->b[3] == VIS_BALL_SIDE);
+    }
+    vis_script_free(s);
+    FINE(BODY("for i = 1, 4 do ball(1, 1, 1, 1, 1, \"#fff\") end"));
+    FINE(BODY("ball(0/0, 1, 1, 0/0, 1/0, \"#fff\", 0/0, 0/0, 0/0)"));
+    HAS(BODY("for i = 1, 5 do ball(1, 1, 1, 1, 1, \"#fff\") end"), "4 balls at most");
+}
+
 TEST(sandbox) {
     static const char *const gone[] = { "io", "os", "debug", "package", "require", "load", "loadfile", "dofile", "pcall", "xpcall", "coroutine", "collectgarbage", "print",
         "string.find", "string.gsub", "string.match", "string.gmatch", "string.dump", "(\"\").find", "getmetatable(\"\").__index.gsub", "table.move" };
@@ -229,6 +245,7 @@ static void guide(void) {
 
 int main(void) {
     RUN(start);
+    RUN(ball);
     RUN(sandbox);
     RUN(limits);
     RUN(settings);

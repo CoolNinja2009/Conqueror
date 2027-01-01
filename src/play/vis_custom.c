@@ -22,7 +22,7 @@ typedef struct Word {          /* the picture of one text */
 } Word;
 
 static struct {
-    BareShader shape, trail, bloom, blur, post;
+    BareShader shape, ball, trail, bloom, blur, post;
     bool failed;
     BareImage scene[2], half_a, half_b, quarter_a, quarter_b, out;
     int w, h, now;
@@ -63,12 +63,13 @@ static bool make_canvases(int w, int h) {
 static bool make_shaders(void) {
     if (C.post) return true;
     C.shape = bare_shader(&vis_shape_shader);
+    C.ball = bare_shader(&vis_ball_shader);
     C.trail = bare_shader(&vis_trail_shader);
     C.bloom = bare_shader(&vis_bloom_shader);
     C.blur = bare_shader(&vis_blur_shader);
     C.post = bare_shader(&vis_post_shader);
     if (!C.work) C.work = malloc(sizeof *C.work * VIS_SCRIPT_SHAPES);
-    return C.shape && C.trail && C.bloom && C.blur && C.post && C.work;
+    return C.shape && C.ball && C.trail && C.bloom && C.blur && C.post && C.work;
 }
 
 bool vis_custom_available(void) { return !C.failed; }
@@ -76,7 +77,7 @@ void vis_custom_restart(void) { C.has_last = false; }
 
 void vis_custom_free(void) {
     free_canvases();
-    BareShader all[] = { C.shape, C.trail, C.bloom, C.blur, C.post };
+    BareShader all[] = { C.shape, C.ball, C.trail, C.bloom, C.blur, C.post };
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (all[i]) bare_shader_free(all[i]);
     for (int i = 0; i < KEPT; i++) if (C.words[i].image) bare_image_free(C.words[i].image);
     free(C.work);
@@ -124,6 +125,13 @@ static BareImage place_text(const VisText *t, VisShape *v, float unit) {
     return w->image;
 }
 
+static void ball(const VisShape *v, BareImage target, float unit) {
+    float side = floorf(v->b[3]), r = v->a[2] * unit;
+    const float p[16] = { (float)C.w, (float)C.h, side, v->b[2], v->a[0] * unit, v->a[1] * unit, r, r / side * v->b[1], v->a[3], v->b[0], v->k[1], 0,
+                          v->c1[0], v->c1[1], v->c1[2], v->c1[3] };
+    bare_draw(.target = target, .shader = C.ball, .vertex_count = 4, .strip = true, .instance_count = (int)side * (int)side, .blend = BARE_BLEND_OVER, BARE_PARAMS(p));
+}
+
 static void shapes(const VisFrame *f, const VisScene *s, BareImage target, float unit) {
     const float view[4] = { (float)C.w, (float)C.h, unit, 0 };
     BareImage now = 0;
@@ -141,7 +149,8 @@ static void shapes(const VisFrame *f, const VisScene *s, BareImage target, float
                 if (!need) v->c1[3] = 0;
             }
         }
-        if (i == s->nshapes || (need && now && need != now)) {
+        bool dots = i < s->nshapes && (int)C.work[i].k[0] == VIS_SHAPE_BALL;
+        if (i == s->nshapes || dots || (need && now && need != now)) {
             if (i > first)
                 bare_draw(.target = target, .shader = C.shape, .inputs = { now ? now : bare_blue_noise() }, .vertex_count = 4, .strip = true,
                           .blend = BARE_BLEND_OVER, BARE_INSTANCES(&C.work[first], i - first), .params = view, .params_size = sizeof view);
@@ -149,6 +158,10 @@ static void shapes(const VisFrame *f, const VisScene *s, BareImage target, float
             now = 0;
         }
         if (need) now = need;
+        if (dots) {
+            ball(&C.work[i], target, unit);
+            first = i + 1;
+        }
     }
 }
 
