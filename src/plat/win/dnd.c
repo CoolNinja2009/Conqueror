@@ -388,6 +388,26 @@ bool plat_dnd_button_down(void) {
     return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
+static bool of_this_app(HWND w) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+/* The keys come first: Windows gives the mouse to a drag that starts before the other window opens. */
+bool plat_dnd_elsewhere(void) {
+    if (!main_hwnd) return false;
+    if ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) return true;
+    if ((GetAsyncKeyState(VK_MENU) & 0x8000) && (GetAsyncKeyState(VK_TAB) & 0x8000)) return true;
+    HWND front = GetForegroundWindow();     /* none for a moment while the front changes */
+    if (front && !of_this_app(front)) return true;
+    POINT p;
+    if (!GetCursorPos(&p)) return false;
+    HWND at = WindowFromPoint(p);           /* a preview of a helper process is a child of a window of this app: look at the root */
+    if (at) at = GetAncestor(at, GA_ROOT);
+    return at && !of_this_app(at);
+}
+
 /* ---- tabs between windows ------------------------------------------------------------------------------------- */
 
 /* A tab travels as a token in the "Conqueror.Tab" format: the source puts the tab in the saved session under the

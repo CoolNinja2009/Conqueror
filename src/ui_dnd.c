@@ -9,7 +9,8 @@
  * so the source is told nothing was left for it to delete (an optimized move).
  *
  * Dragging out: dragging the selection inside the window is drawn by Bare (the highlight and a label at the
- * pointer). Once the pointer leaves the window, the drag goes on in Windows's own loop (plat_dnd_drag_out) with
+ * pointer). Once the pointer leaves the window, or the user goes to a different window (the Windows key, Alt+Tab, a window on
+ * top: plat_dnd_elsewhere), the drag goes on in Windows's own loop (plat_dnd_drag_out) with
  * the shell's data object for the items, so Explorer, the desktop and other apps take them as they would Explorer's.
  *
  * Entries of an archive tab can only be copied. Dropped on a folder in the window, they go through the archive's
@@ -923,7 +924,15 @@ void ui_dnd_frame(void) {
     BareVec2 at = played() ? bare_mouse() : pointer_at(sx, sy);
     bool ctrl = bare_key_down(BARE_KEY_CTRL), shift = bare_key_down(BARE_KEY_SHIFT), alt = bare_key_down(BARE_KEY_ALT);
     if (bare_key_pressed(BARE_KEY_ESCAPE)) { ui_dnd_log("escape"); drag_clear(); swallow = 2; return; }
+    bool outside = at.x < 0 || at.y < 0 || at.x >= app.win.x || at.y >= app.win.y;
+    bool elsewhere = !played() && plat_dnd_elsewhere();
     if (!button_down()) {
+        if (elsewhere) {        /* the release was for the other window: the folder below it must not get the files */
+            ui_dnd_log("release over a different window");
+            drag_clear();
+            swallow = 2;
+            return;
+        }
         retarget(at, ctrl, shift, alt);
         ui_dnd_log("release at %.0f,%.0f effect %u into %ls", at.x, at.y, D.effect, D.hot_dir);
         uint32_t e = D.effect;
@@ -954,9 +963,9 @@ void ui_dnd_frame(void) {
         swallow = 2;
         return;
     }
-    if (at.x < 0 || at.y < 0 || at.x >= app.win.x || at.y >= app.win.y) {
-        ui_dnd_log("out at %.0f,%.0f (window %.0fx%.0f)", at.x, at.y, app.win.x, app.win.y);
-        D.to_ole = true;        /* out of the window: Windows carries it on */
+    if (outside || elsewhere) {
+        ui_dnd_log("%s at %.0f,%.0f (window %.0fx%.0f)", outside ? "out" : "elsewhere", at.x, at.y, app.win.x, app.win.y);
+        D.to_ole = true;        /* out of the window, or to a window on top of it: Windows carries it on */
         D.hot = 0;
         return;
     }
