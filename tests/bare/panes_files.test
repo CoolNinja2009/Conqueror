@@ -1,0 +1,23 @@
+# Files that the user drags between panes, and "Copy to the other pane": the pane that had the focus before.
+key ctrl+backslash
+expect #pane[1]
+double-click row "Alpha" in #pane[1]
+key alt+shift+down
+expect #pane[2]
+double-click row "Nested" in #pane[2]
+expect tab "Nested" in #pane[2]
+# from the first pane to the third one
+drag cell "notes.txt" in #pane[0] to #pane[2]
+expect row "notes.txt" in #pane[2]
+expect row "notes.txt" in #pane[0] gone
+# from the third pane to a folder in the first one
+drag cell "notes.txt" in #pane[2] to row "Empty" in #pane[0]
+expect row "notes.txt" in #pane[2] gone
+# the other pane of the first pane is now the third one
+key alt+1
+click row "second.txt" in #pane[0]
+key ctrl+l
+key ctrl+a
+type ":pane copy"
+key enter
+expect #pane_sheet contains "Nested"

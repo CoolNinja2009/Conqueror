@@ -59,7 +59,6 @@
 App app;
 
 Tab *front_tab(void) {
-    if (app.split && app.pane == 1 && app.pane2) return app.pane2;
     return app.tab_count ? app.tabs[app.active] : NULL;
 }
 
@@ -71,56 +70,16 @@ Tab *active_tab(void) {
 
 uint32_t ui_pane;
 
-Tab *app_other_pane(void) {
-    if (!app.split || !app.pane2 || !app.tab_count) return NULL;
-    return app.pane == 1 ? app.tabs[app.active] : app.pane2;
-}
-
 Tab *app_tab_by_uid(uint32_t uid) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->uid == uid) return app.tabs[i];
-    if (app.pane2 && app.pane2->uid == uid) return app.pane2;
     return NULL;
-}
-
-void ui_focus_pane(int pane) {
-    if (app.pane == pane) return;
-    app_end_edit();
-    app.pane = pane;
 }
 
 void app_size_units(bool binary) {
     app.size_binary = binary;
     fmt_size_units(binary);
     bare_wake();
-}
-
-static bool split_closes;       /* the second pane closes before the next frame */
-
-/* A command can close the pane while a frame draws, and that frame still uses its tab. So the tab goes in split_frame. */
-void app_split(bool on) {
-    app_end_edit();
-    if (on && split_closes) { split_closes = false; return; }
-    if (on && !app.split) {
-        Tab *cur = active_tab();
-        if (!app.pane2) app.pane2 = tab_new(cur ? cur->kind : LOC_HOME, cur ? cur->path : NULL);
-        if (!app.pane2) return;
-        app.split = true;
-        app.pane = 1;   /* the new pane has focus, ready to go somewhere else */
-        app_toast("Split view opened. The second pane has focus.");
-    } else if (!on && app.split && !split_closes) {
-        split_closes = true;
-        app_toast("Split view closed. The first pane has focus.");
-        app_wake();
-    }
-}
-
-static void split_frame(void) {
-    if (!split_closes) return;
-    split_closes = false;
-    app.split = false;
-    app.pane = 0;
-    if (app.pane2) { tab_free(app.pane2); app.pane2 = NULL; }
 }
 
 void app_wake(void) { bare_wake(); }
@@ -156,13 +115,15 @@ void app_show_files(void) {
     ui_vedit_show(false);
 }
 
-/* Puts t after the active tab. */
+/* Puts t after the active tab, in its pane. */
 static void insert_tab(Tab *t, bool activate) {
     int at = app.tab_count ? app.active + 1 : 0;
     memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
     app.tabs[at] = t;
     app.tab_count++;
-    if (activate) { app.active = at; app.pane = 0; app_show_files(); }
+    t->pane = app.pane;
+    app_panes_settle();
+    if (activate) { app_activate(at); app_show_files(); }
     app_end_edit();
 }
 
@@ -206,13 +167,19 @@ static void tab_free_later(Tab *t) {
     app_wake();
 }
 
+/* The next tab of the same pane comes on the screen, else the one before. A pane without tabs closes. */
 static void remove_tab(int i) {
-    tab_free_later(app.tabs[i]);
+    Tab *t = app.tabs[i];
+    if (app.pane_open[t->pane] == t->uid) {
+        int near[MAX_TABS], n = app_pane_tabs(t->pane, near), k = 0;
+        while (k < n && near[k] != i) k++;
+        app.pane_open[t->pane] = k + 1 < n ? app.tabs[near[k + 1]]->uid : k > 0 ? app.tabs[near[k - 1]]->uid : 0;
+    }
+    tab_free_later(t);
     memmove(app.tabs + i, app.tabs + i + 1, sizeof(Tab *) * (size_t)(app.tab_count - i - 1));
     app.tab_count--;
     if (app.tab_count == 0) { app_new_tab(LOC_HOME, NULL, true); return; }
-    if (app.active > i || app.active >= app.tab_count) app.active--;
-    if (app.active < 0) app.active = 0;
+    app_panes_settle();
     app_end_edit();
 }
 
@@ -229,18 +196,11 @@ void app_close_tab(int i) {
     remove_tab(i);
 }
 
-/* A workspace opens (ui_workspace.c): the tabs now and the second pane go to the closed list (Ctrl+Shift+T), and the
- * new tabs take their place. The new tabs are the caller's (tab_new); n is MAX_TABS at most, and the others are freed. */
-void app_replace_tabs(Tab *const *tabs, int n, int active) {
+/* A workspace opens (ui_workspace.c): the tabs of all panes go to the closed list (Ctrl+Shift+T), and the new tabs take
+ * their place. The new tabs are the caller's (tab_new); n is MAX_TABS at most, and the others are freed. */
+void app_replace_tabs(Tab *const *tabs, int n, int active, const PaneLayout *layout, const uint32_t open[PANES_MAX]) {
     if (n <= 0) return;
     app_end_edit();
-    split_closes = false;
-    if (app.split && app.pane2) {
-        app.split = false;
-        app.pane = 0;
-        tab_free_later(app.pane2);
-        app.pane2 = NULL;
-    }
     for (int i = app.tab_count - 1; i >= 0; i--) {
         if (app.closed_count == MAX_CLOSED) {
             tabstate_free(&app.closed[0]);
@@ -257,8 +217,12 @@ void app_replace_tabs(Tab *const *tabs, int n, int active) {
         if (app.tab_count < MAX_TABS) app.tabs[app.tab_count++] = tabs[i];
         else tab_free(tabs[i]);
     }
-    app.active = active >= 0 && active < app.tab_count ? active : 0;
+    app.panes = layout ? *layout : (PaneLayout){ 0 };
     app.pane = 0;
+    memset(app.pane_used, 0, sizeof app.pane_used);
+    for (int p = 0; p < PANES_MAX; p++) app.pane_open[p] = open ? open[p] : 0;
+    app_panes_settle();
+    app_activate(active >= 0 && active < app.tab_count ? active : 0);
 }
 
 static struct {
@@ -392,17 +356,13 @@ void app_await_tab_move(PlatEvent *done, const char *token, int i) {
     bare_wake_in(0.05f);
 }
 
-/* A tab from another window, at position at of the tab bar (active). */
-void app_adopt_tab(Tab *t, int at) {
+void app_adopt_tab(Tab *t, int pane, int at) {
     if (!t) return;
     if (app.tab_count >= MAX_TABS) { tab_free(t); app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
-    if (at < 0 || at > app.tab_count) at = app.tab_count;
-    memmove(app.tabs + at + 1, app.tabs + at, sizeof(Tab *) * (size_t)(app.tab_count - at));
-    app.tabs[at] = t;
-    app.tab_count++;
-    app.active = at;
-    app.pane = 0;
-    app_end_edit();
+    t->pane = panes_has(&app.panes, pane) ? pane : app.pane;
+    app.tabs[app.tab_count++] = t;
+    app_panes_settle();
+    app_tab_to_pane(app.tab_count - 1, t->pane, at, false);
 }
 
 void app_reopen_tab(void) {
@@ -591,25 +551,26 @@ static bool ctrl(void) { return bare_key_down(BARE_KEY_CTRL); }
 static bool shift(void) { return bare_key_down(BARE_KEY_SHIFT); }
 static bool alt(void) { return bare_key_down(BARE_KEY_ALT); }
 
-/* F6 (Shift+F6 back): the sidebar, the first pane, the second pane when split, the editor (2) when one is on the
- * screen, the video editor workspace (3) when it shows, and round again. */
+/* F6 (Shift+F6 back): the sidebar, the panes in reading order, the editor when one is on the screen, the video editor
+ * workspace when it shows, and round again. */
+enum { STOP_SIDE = -1, STOP_EDITOR = PANES_MAX, STOP_VIDEO };   /* the others are the numbers of the panes */
+
 static void cycle_focus(bool back) {
     app_end_edit();
-    int stops[5], n = 0, at = 0;
-    if (ui_sidebar_visible()) stops[n++] = -1;   /* ui_sidebar hides it in a narrower window */
-    stops[n++] = 0;
-    if (app.split && app.pane2) stops[n++] = 1;
-    if (ui_coder_focus_stop()) stops[n++] = 2;
-    if (ui_vedit_shown()) stops[n++] = 3;
-    int here = ui_coder_focused() ? 2 : ui_vedit_focused() ? 3 : app.nav_side ? -1 : app.pane;
+    int stops[PANES_MAX + 3], n = 0, at = 0;
+    if (ui_sidebar_visible()) stops[n++] = STOP_SIDE;   /* ui_sidebar hides it in a narrower window */
+    n += panes_list(&app.panes, stops + n);
+    if (ui_coder_focus_stop()) stops[n++] = STOP_EDITOR;
+    if (ui_vedit_shown()) stops[n++] = STOP_VIDEO;
+    int here = ui_coder_focused() ? STOP_EDITOR : ui_vedit_focused() ? STOP_VIDEO : app.nav_side ? STOP_SIDE : app.pane;
     for (int i = 0; i < n; i++)
         if (stops[i] == here) at = i;
     int next = stops[(at + (back ? n - 1 : 1)) % n];
-    if ((here == 2 || here == 3) && next != here) bare_focus(0);
-    if (next == 3) {
+    if ((here == STOP_EDITOR || here == STOP_VIDEO) && next != here) bare_focus(0);
+    if (next == STOP_VIDEO) {
         app.nav_side = false;
         ui_vedit_focus();
-    } else if (next == 2) {
+    } else if (next == STOP_EDITOR) {
         app.nav_side = false;
         ui_coder_focus();
     } else if (next < 0) {
@@ -633,6 +594,7 @@ bool app_sheet_open(void) {
 
 static void shortcuts(void) {
     Tab *t = active_tab();
+    if (ui_tabdock_keys()) return;   /* Esc stops the drag of a tab */
     if (bare_key_down(BARE_KEY_CTRL) && bare_key_pressed(BARE_KEY_K) && !ui_ops_sheet_open() && !ui_xfer_sheet_open() &&
         !ui_history_sheet_open() && !ui_settings_open_now() && !ui_getplayer_open() && !ui_rename_open_now() && !ui_icons_open_now() &&
         !ui_arc_sheet_open() && !ui_remote_sheet_open() && !ui_rules_sheet_open() && !ui_coder_sheet_open() && !ui_vedit_sheet_open() &&
@@ -717,7 +679,8 @@ static void shortcuts(void) {
     }
     if (ctrl() && bare_key_pressed(BARE_KEY_W)) {
         if (ui_download_shown()) { ui_download_close_tab(); return; }   /* not the folder tab behind it */
-        if (app.split && app.pane == 1) app_split(false);   /* the second pane closes like a tab */
+        if (shift() && (ui_coder_shown() || ui_vedit_shown())) return;  /* nor the panes behind an editor */
+        if (shift()) app_pane_close(app.pane);
         else app_close_tab(app.active);
         return;
     }
@@ -726,19 +689,18 @@ static void shortcuts(void) {
     if (ctrl() && bare_key_pressed(BARE_KEY_TAB) &&
         (app.tab_count > 1 || ui_coder_tab_wanted() || ui_vedit_tab_wanted() || ui_download_tab_wanted())) {
         /* the Editor tab, the Video editor tab and the Downloads tab are in the cycle, after the folder tabs */
-        int slots = app.tab_count;
+        int list[MAX_TABS], tabs = app_pane_tabs(app.pane, list), slots = tabs, now = 0;   /* the tabs of this pane */
+        while (now < tabs - 1 && list[now] != app.active) now++;
         int coder_slot = ui_coder_tab_wanted() ? slots++ : -1;
         int vedit_slot = ui_vedit_tab_wanted() ? slots++ : -1;
         int dl_slot = ui_download_tab_wanted() ? slots++ : -1;
-        int here = ui_coder_shown() ? coder_slot : ui_vedit_shown() ? vedit_slot : ui_download_shown() ? dl_slot
-                                                                                                    : app.active;
+        int here = ui_coder_shown() ? coder_slot : ui_vedit_shown() ? vedit_slot : ui_download_shown() ? dl_slot : now;
         int next = (here + (shift() ? slots - 1 : 1)) % slots;
         ui_download_show(false);
         ui_vedit_show(next == vedit_slot);
         ui_coder_show(next == coder_slot);
         if (next == dl_slot) ui_download_show(true);
-        if (next < app.tab_count) app.active = next;
-        app.pane = 0;
+        if (next < tabs) app_activate(list[next]);
         app_end_edit();
         return;
     }
@@ -748,11 +710,17 @@ static void shortcuts(void) {
                 ui_coder_show(false);
                 ui_vedit_show(false);
                 ui_download_show(false);
-                app.active = k == 8 ? app.tab_count - 1 : (k < app.tab_count ? k : app.active);
-                app.pane = 0;
+                int list[MAX_TABS], tabs = app_pane_tabs(app.pane, list);
+                if (k == 8) k = tabs - 1;
+                if (k < tabs) app_activate(list[k]);
                 app_end_edit();
                 return;
             }
+    }
+    if (alt() && !ctrl() && !shift() && app_is_split()) {
+        int list[PANES_MAX], panes = panes_list(&app.panes, list);
+        for (int k = 0; k < panes; k++)
+            if (bare_key_pressed((BareKey)(BARE_KEY_1 + k))) { app.nav_side = false; ui_focus_pane(list[k]); return; }
     }
     if (!t) return;
     if (coder) return;   /* no folder keys while the editor has the keys */
@@ -762,6 +730,13 @@ static void shortcuts(void) {
         return;
     }
     bool in_tree = ui_tools_map_shown();
+    if (ctrl() && !shift() && !alt() && bare_key_pressed(BARE_KEY_BACKSLASH)) { ui_cmd(UC_SPLIT, t); return; }
+    if (alt() && shift() && !ctrl()) {
+        static const struct { BareKey key; int cmd; } side[] = { { BARE_KEY_LEFT, UC_SPLIT_LEFT }, { BARE_KEY_RIGHT, UC_SPLIT_RIGHT },
+                                                                 { BARE_KEY_UP, UC_SPLIT_UP }, { BARE_KEY_DOWN, UC_SPLIT_DOWN } };
+        for (int k = 0; k < countof(side); k++)
+            if (bare_key_pressed(side[k].key)) { app_end_edit(); ui_cmd(side[k].cmd, t); return; }
+    }
     /* The Back and Forward buttons of the mouse */
     if (bare_mouse_back()) { app_end_edit(); tab_back(t); return; }
     if (bare_mouse_forward()) { app_end_edit(); tab_forward(t); return; }
@@ -950,7 +925,6 @@ static void update_title(void) {
 static void frame(void) {
     look_apply_pending();
     closed_tabs_free();
-    split_frame();
     move_tab_update();
     static uint32_t index_revision;
     uint32_t current_index = catalog_revision();
@@ -978,7 +952,6 @@ static void frame(void) {
     ui_remote_update();             /* before the tabs too: remote listings and sign-ins */
     ui_workspace_frame();           /* a workspace that opens changes the tabs here, before they update */
     for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
-    if (app.pane2) tab_update(app.pane2);
     ui_dnd_frame();
     ui_ops_update();
     ui_xfer_update();
@@ -1052,6 +1025,7 @@ static void frame(void) {
             }
         }
         ui_edges_overlay();         /* the grips on the panel edges, under the menus and sheets */
+        ui_panes_overlay();         /* the grips between the panes */
         ui_overlays();
         ui_workspace_sheet();       /* the Workspaces sheet (ui_workspace.c) */
         ui_plugins_sheet();         /* the Plugins sheet and the review of a plugin (ui_plugins.c) */
@@ -1366,7 +1340,7 @@ int main(void) {
     else if (picker_active()) picker_start();
     else {
         bool plain = open_start();
-        if (plain && saving && ui_start_split()) app_split(true);   /* "Start with two panes" */
+        if (plain && saving && ui_start_split() && !app_is_split()) app_split(true);   /* "Start with two panes" */
         ui_profiles_started(plain);
     }
     mark("open");
@@ -1433,7 +1407,6 @@ int main(void) {
     }
     plat_event_free(tab_arrival_event);
     for (int i = 0; i < app.tab_count; i++) tab_free(app.tabs[i]);
-    if (app.pane2) tab_free(app.pane2);
     closed_tabs_free();
     for (int i = 0; i < app.closed_count; i++) tabstate_free(&app.closed[i]);
 

@@ -209,7 +209,9 @@ void ui_tags_tick(void) {
 static BareId field_id(void) { return BARE_IDI("tags_qf", ui_pane); }
 
 bool ui_tags_field(BareId focused) {
-    return focused && (focused == BARE_IDI("tags_qf", 0) || focused == BARE_IDI("tags_qf", 1));
+    for (uint32_t p = 0; p < PANES_MAX; p++)
+        if (focused && focused == BARE_IDI("tags_qf", p)) return true;
+    return false;
 }
 
 void ui_tags_type(Tab *t, char c) {
@@ -222,9 +224,9 @@ void ui_tags_type(Tab *t, char c) {
 void ui_tags_filter_bar(Tab *t) {
     if (!t->qf_open && !t->qf[0]) return;
     BareId fid = field_id();
-    static bool esc_was[2];
-    bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was[ui_pane & 1];
-    esc_was[ui_pane & 1] = esc;
+    static bool esc_was[PANES_MAX];
+    bool esc = bare_key_down(BARE_KEY_ESCAPE), esc_hit = esc && !esc_was[ui_pane];
+    esc_was[ui_pane] = esc;
     bool had = bare_focused() == fid;
     bool clear = false;
     bare_row(.id = BARE_IDI("tags_qf_bar", ui_pane), .width = BARE_GROW, .pad = { 6, 10, 4, 10 }, .gap = 8,

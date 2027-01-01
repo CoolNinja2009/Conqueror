@@ -22,8 +22,8 @@
 
 #define CARD_MIN 196.0f
 #define GAP 12.0f
-/* Both panes of a split view can show Home. */
-#define PID(name, i) BARE_IDI(name, (uint32_t)(i) * 2u + ui_pane)
+/* Each pane can show Home. */
+#define PID(name, i) BARE_IDI(name, (uint32_t)(i) * (uint32_t)PANES_MAX + ui_pane)
 #define CLOUD (PLAT_ATTR_OFFLINE | PLAT_ATTR_RECALL_ON_OPEN | PLAT_ATTR_RECALL_ON_DATA_ACCESS)
 
 static struct {
@@ -33,7 +33,7 @@ static struct {
     int files;
     uint32_t version;
     uint64_t revision, drives;
-    struct { uint32_t tab, nav; bool all; } seen[2];   /* the visit of Home in each pane, and its "Show all" */
+    struct { uint32_t tab, nav; bool all; } seen[PANES_MAX];   /* the visit of Home in each pane, and its "Show all" */
     bool started, again;               /* again: look at all of them again */
 } H;
 
@@ -140,7 +140,7 @@ static void refresh(const Tab *t) {
     static WatchItem now[RECHECK_MAX];
     start();
     uint64_t revision = watch_revision(), drives = drives_now();
-    int pane = ui_pane ? 1 : 0;        /* one visit for both panes would start a check in each frame */
+    uint32_t pane = ui_pane;           /* one visit for all panes would start a check in each frame */
     bool opened = H.again || t->uid != H.seen[pane].tab || t->nav != H.seen[pane].nav;
     if (opened && !H.again) H.seen[pane].all = false;
     if (opened || revision != H.revision || drives != H.drives) {
@@ -241,7 +241,7 @@ static void card(const WatchItem *it, const RecheckResult *f, int i, float w) {
 void ui_continue_home(Tab *t, float w) {
     if (!ui_continue_on() || watch_private()) { H.again = true; return; }
     refresh(t);
-    bool *all = &H.seen[ui_pane ? 1 : 0].all;
+    bool *all = &H.seen[ui_pane].all;
     const RecheckResult *f[RECHECK_MAX];
     const WatchItem *it[RECHECK_MAX];
     int n = 0;

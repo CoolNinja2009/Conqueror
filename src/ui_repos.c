@@ -15,7 +15,7 @@
 #define ROW_H 52
 
 static struct {
-    struct { uint32_t uid, nav; } seen[2];   /* the page of each pane in the last frame: a new one is an open of Home */
+    struct { uint32_t uid, nav; } seen[PANES_MAX];   /* the page of each pane in the last frame: a new one is an open of Home */
     uint32_t all_uid, all_nav;  /* this page shows all rows, also when the setting is off */
     int focus;                  /* more than 0: :repos waits for the first row to be drawn, then gives it the keys */
     double asked_at;            /* :repos asked for the list and no row came yet */
@@ -79,7 +79,7 @@ void ui_repos_home(Tab *t, float w) {
     bool all = H.all_uid == t->uid && H.all_nav == t->nav;
     if (!all && !ui_repos_on()) return;
     ui_git_tick();   /* finds git.exe when no folder was open yet */
-    int pane = ui_pane ? 1 : 0;
+    uint32_t pane = ui_pane;
     bool opened = H.seen[pane].uid != t->uid || H.seen[pane].nav != t->nav;
     H.seen[pane].uid = t->uid;
     H.seen[pane].nav = t->nav;

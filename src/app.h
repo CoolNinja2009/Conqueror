@@ -37,6 +37,7 @@ BareState ui_input_(char *buf, int cap, BareInput *in, const char *file, int lin
 #include "util.h"
 #include "watch.h"
 #include "ops.h"
+#include "panes.h"
 
 #define MAX_TABS 24
 #define MAX_CLOSED 16
@@ -284,6 +285,7 @@ typedef struct Sel { uint64_t *keys; int cap, count; } Sel;
 
 typedef struct Tab {
     uint32_t uid;
+    int pane;                       /* the pane it is in (App.panes) */
     Visit hist[64];
     int hist_count, pos;
 
@@ -505,12 +507,13 @@ typedef enum Menu { MENU_NONE = 0, MENU_SORT, MENU_VIEW, MENU_MORE } Menu;
 typedef struct App {
     Tab *tabs[MAX_TABS];
     int tab_count, active;
-    /* Split view: a second pane beside the active tab, with its own location and history. pane says which one
-     * has focus (0: the active tab, 1: the second pane); active_tab() is the focused one, so every command,
-     * the address bar and the sidebar act on it. */
-    bool split;
-    Tab *pane2;
+    /* The panes (ui_panes.c). tabs holds the tabs of all panes, and Tab.pane tells the pane. pane is the one with the
+     * focus, and active is its tab on the screen: active_tab(), which every command, the address bar and the sidebar act on.
+     * Show a tab with app_activate; do not write active, pane or pane_open. */
+    PaneLayout panes;
     int pane;
+    uint32_t pane_open[PANES_MAX];  /* the uid of the tab on the screen in each pane */
+    uint32_t pane_used[PANES_MAX];  /* when each pane had the focus last, as a count; 0: never */
     bool nav_side;                  /* the keys are in the sidebar (F6) */
     TabState closed[MAX_CLOSED];    /* newest last: Ctrl+Shift+T */
     int closed_count;
@@ -583,13 +586,26 @@ typedef struct App {
 } App;
 
 extern App app;
-extern uint32_t ui_pane;            /* the pane being drawn (0 or 1): keeps the two panes' element IDs apart */
+extern uint32_t ui_pane;            /* the number of the pane being drawn: keeps the element IDs of the panes apart */
 BareFont app_load_system_font(const wchar_t *regular, const wchar_t *semibold, const wchar_t *bold);   /* Windows\Fonts; 0 if missing */
 void app_size_units(bool binary);   /* 1 KB is 1,024 bytes (binary) or 1,000; saved, every size redrawn */
-void app_split(bool on);            /* opens the second pane on the focused tab's folder, or closes it before the next frame */
-void ui_focus_pane(int pane);       /* split view: the pane the keys and commands act on */
-Tab *app_other_pane(void);          /* the pane without focus, when split */
-Tab *app_tab_by_uid(uint32_t uid);  /* a tab in the strip or the second pane */
+/* The panes (ui_panes.c, docs/plans/m34-panes.md) */
+bool app_is_split(void);            /* more than one pane */
+void app_split(bool on);            /* opens a second pane at the right, or puts all tabs into the pane with the focus */
+bool app_pane_split(PaneSide side); /* a new pane at a side of the one with the focus, with a copy of its tab */
+void app_pane_close(int pane);      /* its tabs go to the closed list */
+void app_pane_to_other(void);       /* the tab on the screen moves to the other pane */
+void ui_focus_pane(int pane);       /* the pane the keys and commands act on */
+Tab *app_pane_tab(int pane);        /* the tab on the screen in a pane; NULL: no such pane */
+Tab *app_other_pane(void);          /* the tab of the pane that had the focus before this one; NULL with one pane */
+bool app_tab_shown(const Tab *t);   /* it is the tab on the screen in its pane */
+int  app_pane_tabs(int pane, int out[MAX_TABS]);   /* the indices of its tabs, in their order */
+void app_activate(int i);           /* shows tab i, and its pane gets the focus */
+void app_dock_tab(int i, const PaneDrop *to, bool copy);   /* tab i, or a copy of it, goes to an edge or the middle of a pane */
+bool app_dock_copies(int i, const PaneDrop *to);            /* the drop makes a copy also without Ctrl: the pane must keep a tab */
+void app_tab_to_pane(int i, int pane, int at, bool copy);  /* before the tab with the index at (-1: after the last one) */
+void app_panes_settle(void);        /* after a change of app.tabs: empty panes close, and each pane has its tab */
+Tab *app_tab_by_uid(uint32_t uid);
 
 Tab *active_tab(void);
 Tab  *front_tab(void);          /* the same tab, without a wake: only to compare it, or for its sort and widths */
@@ -601,17 +617,20 @@ void app_move_tab_to_window(void);
 bool app_tab_moving(void);          /* a tab is on its way to another window: no second one can go */
 void app_move_tab_to_window_at(int i, bool at, int sx, int sy);   /* at: opens under the screen point */
 void app_await_tab_move(PlatEvent *done, const char *token, int i);  /* another window takes tab i */
-void app_adopt_tab(Tab *t, int at);         /* a tab from another window, at position at */
-void app_replace_tabs(Tab *const *tabs, int n, int active);   /* a workspace: the tabs now go to the closed list */
+void app_adopt_tab(Tab *t, int pane, int at);   /* a tab from another window, as app_tab_to_pane; frees it when there is no space */
+/* A workspace: the tabs now go to the closed list. layout can be NULL: one pane. open: the uid of the tab on the screen per pane. */
+void app_replace_tabs(Tab *const *tabs, int n, int active, const PaneLayout *layout, const uint32_t open[PANES_MAX]);
 
 /* Tab drag (ui_tabdock.c): a tab dragged in the tab bar changes its place; dragged out of the bar it opens in a new
  * window where it is released, or docks in the tab bar of another Conqueror window. */
+void ui_tabdock_bar(int pane, BareRect r);  /* each frame per tab bar, before its tabs */
 void ui_tabdock_tab(int i, BareState s);    /* each frame per folder tab, after the tab's row */
-float ui_tabdock_mark(void);                /* a tab from a drag goes in at this x (window), or -1 */
+bool ui_tabdock_shows_panes(void);          /* a drag of a tab shows the panes in place of the tool of the tab */
+bool ui_tabdock_keys(void);                 /* Esc stops the drag; true when it did */
 void ui_tabdock_overlay(void);              /* the dragged tab at the pointer, and a tab that arrived */
 void ui_tabdock_after_frame(void);          /* a drag that left the window goes on in the system's loop */
 /* the drop target (ui_dnd.c) passes tab drags here: x, y logical window pixels */
-uint32_t ui_tabdock_over(BareVec2 at);
+uint32_t ui_tabdock_over(BareVec2 at, bool ctrl);
 void ui_tabdock_leave(void);
 uint32_t ui_tabdock_drop(const char *token, BareVec2 at);
 
@@ -622,10 +641,9 @@ typedef enum UiEdge {
     UI_EDGE_PREVIEW,      /* the preview pane: its left edge */
     UI_EDGE_CODER_FIND,   /* the editor's Find in folder panel: its right edge */
     UI_EDGE_VEDIT,        /* the video editor's Filters panel: its left edge */
-    UI_EDGE_SPLIT,        /* the two panes: the left pane's right edge (a share of the row, not a width) */
     UI_EDGE_COUNT
 } UiEdge;
-float ui_edge_w(UiEdge e);                  /* the width now (UI_EDGE_SPLIT: the left pane's share, 0..1) */
+float ui_edge_w(UiEdge e);                  /* the width now */
 void ui_edge_set(UiEdge e, float w);        /* a width from a workspace; saved as after a drag */
 BareAnim ui_edge_anim(UiEdge e, BareAnim normal);   /* no layout animation while the edge is dragged */
 void ui_edge_panel(UiEdge e, BareRect panel, float gap);   /* the panel this frame (gap: the space beside the edge) */
@@ -639,6 +657,14 @@ void app_frame_inside(void);         /* draws a frame while a loop of the system
 /* ---- UI pieces ---------------------------------------------------------------------- */
 
 void ui_titlebar(void);              /* tabs and window buttons */
+void ui_pane_tabs(int pane, float w);           /* the tab bar of one pane, when there are two or more (ui_chrome.c) */
+void ui_pane_content(Tab *t, bool home);        /* a folder or a place (ui_panels.c). home: the Home page of Liquid can show */
+bool ui_full_view_shown(void);                  /* a tool, an editor or Downloads has the place of the panes (ui_panels.c) */
+void ui_panes_draw(void);                       /* two or more panes, in the place of the one (ui_panes.c) */
+void ui_panes_area(BareRect r);                 /* with one pane: where its content is in this frame, for the drop of a tab */
+bool ui_panes_drop(BareVec2 at, int from, bool only, PaneDrop *out);   /* where a tab of pane `from` drops; false: no place */
+void ui_panes_overlay(void);                    /* the grips between the panes, over the panels */
+void ui_panes_map(void);                        /* the small picture of the panes in the title bar */
 void ui_toolbar(void);               /* back, forward, up, refresh, address, search */
 bool ui_sidebar_visible(void);
 void ui_sidebar(void);
@@ -706,7 +732,7 @@ void ui_search_menu(void);           /* examples under the empty search box */
 bool ui_ops_can_new(const Tab *t);
 bool ui_ops_can_rename(const Tab *t);
 /* Keys where there's no file list (ui_nav.c): the sidebar, Home and This PC, and the menus. */
-enum { NAV_SIDE = 0, NAV_PAGE = 1 /* + the pane */, NAV_MENU = 3, NAV_REGIONS = 4 };
+enum { NAV_SIDE = 0, NAV_PAGE = 1 /* + the pane */, NAV_MENU = NAV_PAGE + PANES_MAX, NAV_REGIONS };
 typedef struct NavState { bool ring, activate, menu; } NavState;
 void ui_nav_frame(void);                        /* first thing each frame */
 bool ui_nav_keys(int region);                   /* arrows, Home, End, Enter, Space, Shift+F10; true if one was used */
@@ -1092,6 +1118,7 @@ bool ui_tools_map_preview(wchar_t *path, int cap, FsEntry *entry_out, bool *is_c
 const wchar_t *ui_tools_map_dir(void);          /* currently viewed folder in Tree view, or NULL */
 bool ui_tools_map_zoomed_dir(wchar_t *out, int cap); /* zoomed folder inside Tree view (cached), or false */
 void ui_tools_view(void);                       /* in place of the folder (ui_main) */
+bool ui_tools_map_on(const Tab *t);             /* this tab shows the Tree, also in a pane without the focus */
 void ui_tools_map_body(void);                   /* Tree view body inside ui_main (with header, timeline, terminal, dock) */
 bool ui_tools_keys(void);                       /* Esc, F5, Backspace; true when one was used */
 bool ui_tools_sheet_open(void);

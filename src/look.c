@@ -184,8 +184,8 @@ void look_apply_pending(void) {
         app.preview = inspect ? db_get_bool("nexus_inspect", true) : db_get_bool("preview_pane", false);
     if (was != nexus) {
         /* The theme default never overwrites a saved folder view. */
-        for (int i = 0; i <= app.tab_count; i++) {
-            Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
+        for (int i = 0; i < app.tab_count; i++) {
+            Tab *t = app.tabs[i];
             if (t && t->kind == LOC_DIR && t->view_from == VIEW_FROM_NONE) {   /* the start view of the new look */
                 views_content_look(t);
                 t->reveal = true;

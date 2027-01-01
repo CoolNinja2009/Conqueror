@@ -87,11 +87,11 @@ static void caption_buttons(void) {
 
 /* ---- tabs ---------------------------------------------------------------------------------- */
 
-static void tab_glyph(const Tab *t, float size, BareColor c) {
+static void tab_glyph(const Tab *t, bool lit, float size, BareColor c) {
     if (L.part[TP_TAB_ICONS] == 1) {
         uint32_t glyph = t->kind == LOC_HOME ? IC_HOME : t->kind == LOC_THISPC ? IC_PC :
                          t->remote ? IC_NETWORK : t->arc ? IC_ZIP : tab_searching(t) ? IC_SEARCH : IC_FOLDER;
-        ui_icon(glyph, size - 1, t == active_tab() ? L.accent : c);
+        ui_icon(glyph, size - 1, lit ? L.accent : c);
         return;
     }
     BareImage img = t->kind == LOC_HOME ? icons_window("home", size)
@@ -110,15 +110,131 @@ static bool drag_rests(BareId id, bool on) {
     return true;
 }
 
+typedef struct TabPick { int close, activate; } TabPick;    /* what the user did with a tab in this frame (-1: nothing) */
+
+/* The surface behind the open tab. */
+static void tab_knob(BareId id, BareRect r, BareRect strip) {
+    if (r.w <= 0) return;
+    if (L.sheet) {      /* a line under the name, as under the names in the list */
+        bare_box(.id = id, .position = BARE_ABSOLUTE, .x = r.x - strip.x + 12, .y = r.y - strip.y + r.h - 2,
+                 .width = r.w - 24, .height = 1, .color = L.accent, .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
+    } else if (L.liquid) {
+        bare_box(.id = id, .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
+                 .width = r.w, .height = r.h, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : r.h / 2, .glass = L.glass_knob,
+                 .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
+                 .border = 1, .border_color = L.edge, .shadow = { 0, 5, 16, -5, BARE_RGBA(0, 0, 0, L.dark ? 80 : 40) },
+                 .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
+    } else {
+        bare_box(.id = id, .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
+                 .width = r.w, .height = r.h + 8, .radius = 8, .color = L.bar, .passthrough = true,
+                 .animate_layout = L.fast);
+    }
+}
+
+/* One folder tab: tab i of app.tabs, as number index of count in its bar. on: it is the one on the screen there. */
+static void folder_tab(int i, int index, int count, float tab_w, float h, bool on, TabPick *pick) {
+    Tab *t = app.tabs[i];
+    bool small = tab_w < 64;        /* only the icon, and on the open tab only the X */
+    bool tight = tab_w < 118;       /* no room for the icon, the name and the X: the open tab has no icon, the others have no X */
+    BareId tab_id = BARE_IDI("tab", t->uid);
+    uint32_t tool_glyph = 0;   /* a tool in place of the folder gives the tab its name and icon */
+    const char *tool = ui_tools_tab_title(t, &tool_glyph);
+    bool tab_hot = ui_dnd_hot(tab_id);
+    bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 6.0f, 0, small ? 3.0f : tight ? 8.0f : 12.0f }, .gap = tight ? 6.0f : 8.0f,
+             .clip = small, .justify = small ? BARE_CENTER : BARE_START,
+             .color = tab_hot ? L.accent_soft : BARE_CLEAR,
+             .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
+             .a11y = { .role = BARE_ROLE_TAB, .label = tool ? tool : t->title, .selected = on, .index = index,
+                       .count = count },
+             .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
+             .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
+             .animate_layout = L.ui,
+             .cursor = BARE_CURSOR_ARROW) {   /* takes the press, also when active: not a window drag */
+        BareState s = bare_this();
+        if (i < MAX_TABS) tab_rects[i] = s.rect;
+        if (s.clicked) pick->activate = i;
+        if (s.middle_clicked) pick->close = i;   /* middle-click closes the tab, as in a browser */
+        if (t->kind == LOC_DIR && t->path) ui_dnd_zone(tab_id, s.rect, t->path);   /* files dropped on the tab go into its folder */
+        else ui_dnd_rest_zone(tab_id, s.rect);
+        if (drag_rests(tab_id, on)) pick->activate = i;
+        ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
+        if (tight && on) {}      /* the X stands in the place of the icon */
+        else if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
+        else tab_glyph(t, on, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
+        if (!small) bare_text(tool ? tool : t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
+                  .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
+                  .shadow = L.text_shadow, .animate = L.fast);
+        if (!tight || (on && !small)) bare_box(.width = BARE_GROW);
+        bool show_x = on || s.hovered;
+        if (!tight || on) bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
+                   .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close tab", .keys = on ? "Ctrl+W" : NULL },
+                   .align = BARE_CENTER, .opacity = show_x ? 1.0f : BARE_ZERO,
+                   .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
+            if (bare_this().clicked) pick->close = i;
+            ui_icon(IC_CLOSE, 9, L.muted);
+        }
+    }
+}
+
+/* The tab bar of one pane, when there are two or more. The line under it shows the pane with the focus. */
+void ui_pane_tabs(int pane, float w) {
+    int list[MAX_TABS], tabs = app_pane_tabs(pane, list);
+    const Tab *open = app_pane_tab(pane);
+    bool focus = app.pane == pane, close = false;
+    float h = L.compact ? 22.0f : L.liquid ? 28.0f : 30.0f, bar = L.compact ? 26.0f : 36.0f, between = L.liquid ? 4.0f : 2.0f;
+    float avail = w - 16 - L.btn * (tabs > 1 ? 2 : 1) - between * (float)(tabs + 2);
+    float tab_w = tabs ? avail / (float)tabs : 200;
+    if (tab_w > (L.compact ? 160 : 200)) tab_w = L.compact ? 160.0f : 200.0f;
+    bool over = tab_w < 28;
+    if (over) tab_w = 28;
+    TabPick pick = { -1, -1 };
+    bare_row(.id = BARE_IDI("pane_bar", (uint32_t)pane), .width = BARE_GROW, .height = bar, .pad = { 0, 6, 0, 6 }, .gap = between,
+             .align = BARE_CENTER, .color = L.liquid ? BARE_CLEAR : L.chrome) {
+        ui_tabdock_bar(pane, bare_this().rect);
+        bare_row(.id = BARE_IDI("pane_strip", (uint32_t)pane), .height = bar, .align = L.liquid ? BARE_CENTER : BARE_END, .gap = between,
+                 .clip = over, .max_width = over ? fmaxf(28, avail + between * (float)tabs) : 0,
+                 .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Tabs" }) {
+            BareRect strip = bare_this().rect;
+            for (int k = 0; k < tabs; k++)
+                if (app.tabs[list[k]] == open) tab_knob(BARE_IDI("pane_knob", (uint32_t)pane), tab_rects[list[k]], strip);
+            for (int k = 0; k < tabs; k++) folder_tab(list[k], k + 1, tabs, tab_w, h, app.tabs[list[k]] == open, &pick);
+        }
+        if (ui_icon_button(BARE_IDI("pane_new", (uint32_t)pane), IC_ADD, true, "New tab").clicked) {
+            ui_focus_pane(pane);
+            app_new_tab(LOC_HOME, NULL, true);
+        }
+        bare_box(.width = BARE_GROW);
+        if (tabs > 1) {         /* a pane with one tab closes with the X of that tab */
+            BareId id = BARE_IDI("pane_close", (uint32_t)pane);
+            bare_stack(.id = id, .width = L.btn, .height = L.btn, .radius = L.liquid ? L.btn / 2 : 4, .align = BARE_CENTER,
+                       .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close the pane", .keys = "Ctrl+Shift+W" },
+                       .hover = { .color = L.hover }, .press = { .color = L.press }, .animate = L.fast) {
+                BareState x = bare_this();
+                if (x.clicked) close = true;
+                ui_arc_tip(id, x, "Close the pane and its tabs (Ctrl+Shift+W)");
+                ui_icon(IC_CLOSE, 9, L.muted);
+            }
+        }
+    }
+    bare_box(.width = BARE_GROW, .height = 2, .color = focus ? L.accent : L.hairline, .animate = L.fast);
+    if (close) app_pane_close(pane);
+    else if (pick.close >= 0) app_close_tab(pick.close);
+    else if (pick.activate >= 0) app_activate(pick.activate);
+}
+
+/* With two or more panes, each pane has its own tab bar, and the title bar shows a small map of them. When a tool or an editor
+ * hides the panes, the tabs of the pane with the focus are here. */
 void ui_titlebar(void) {
-    int close_i = -1, activate = -1;
+    TabPick pick = { -1, -1 };
+    bool split = app_is_split();
+    int list[MAX_TABS], tabs = split && !ui_full_view_shown() ? 0 : app_pane_tabs(app.pane, list);
     bool coder_tab = ui_coder_tab_wanted(), coder_on = ui_coder_shown(), coder_click = false;
     bool vedit_tab = ui_vedit_tab_wanted(), vedit_on = ui_vedit_shown(), vedit_click = false;
     bool dl_tab = ui_download_tab_wanted(), dl_on = ui_download_shown(), dl_click = false, dl_close = false;
-    int slots = app.tab_count + (coder_tab ? 1 : 0) + (vedit_tab ? 1 : 0) + (dl_tab ? 1 : 0);
+    int slots = tabs + (coder_tab ? 1 : 0) + (vedit_tab ? 1 : 0) + (dl_tab ? 1 : 0);
     /* The space for the tabs: without the new tab button, the window buttons and a free part that drags the window. In Liquid
      * the sidebar stands beside the title bar. */
-    float avail = app.win.x - (L.liquid ? 200.0f : 230.0f);
+    float avail = app.win.x - (L.liquid ? 200.0f : 230.0f) - (split ? 46.0f : 0);
     if (L.liquid) avail -= 3 * L.gap + (ui_sidebar_visible() ? ui_edge_w(UI_EDGE_SIDEBAR) : 0) + (ui_rail_visible() ? 44 + L.gap : 0);
     avail -= (L.liquid ? 4.0f : 2.0f) * (float)slots;
     float tab_w = slots ? avail / (float)slots : 200;
@@ -132,76 +248,23 @@ void ui_titlebar(void) {
     bare_row(.id = BARE_ID("titlebar"), .width = BARE_GROW, .height = L.compact ? 26.0f : L.liquid ? 36.0f : 40.0f, .align = BARE_END,
              .pad = { 0, 0, 0, L.liquid ? 2.0f : 8.0f }, .gap = 4, .window_drag = true,
              .color = L.liquid ? BARE_CLEAR : L.chrome) {
+        if (split) bare_row(.height = BARE_GROW, .pad = { 0, 4, 0, L.liquid ? 0.0f : 4.0f }, .align = BARE_CENTER) ui_panes_map();
         bare_row(.id = BARE_ID("tabstrip"), .height = L.compact ? 26.0f : L.liquid ? 36.0f : 40.0f, .align = L.liquid ? BARE_CENTER : BARE_END,
                  .a11y = { .role = BARE_ROLE_TAB_LIST, .label = "Tabs" },
                  .gap = L.liquid ? 4.0f : 2.0f, .clip = over, .max_width = over ? fmaxf(28, avail + (L.liquid ? 4.0f : 2.0f) * (float)slots) : 0) {
             BareRect strip = bare_this().rect;
+            if (tabs) ui_tabdock_bar(app.pane, strip);
             /* The active tab's surface slides between tabs; declared first so labels sit on it. */
-            BareRect r = dl_on ? dl_rect : vedit_on ? vedit_rect : coder_on ? coder_rect : tab_rects[app.active < MAX_TABS ? app.active : 0];
-            if (r.w > 0) {
-                if (L.sheet) {      /* a line under the name, as under the names in the list */
-                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x + 12, .y = r.y - strip.y + r.h - 2,
-                             .width = r.w - 24, .height = 1, .color = L.accent, .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
-                } else if (L.liquid) {
-                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
-                             .width = r.w, .height = r.h, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : r.h / 2, .glass = L.glass_knob,
-                             .color = L.glassy ? BARE_CLEAR : L.dark ? BARE_RGBA(255, 255, 255, 18) : BARE_RGBA(255, 255, 255, 110),
-                             .border = 1, .border_color = L.edge, .shadow = { 0, 5, 16, -5, BARE_RGBA(0, 0, 0, L.dark ? 80 : 40) },
-                             .passthrough = true, .animate_layout = L.slide, .animate = L.ui);
-                } else {
-                    bare_box(.id = BARE_ID("tab_knob"), .position = BARE_ABSOLUTE, .x = r.x - strip.x, .y = r.y - strip.y,
-                             .width = r.w, .height = r.h + 8, .radius = 8, .color = L.bar, .passthrough = true,
-                             .animate_layout = L.fast);
-                }
-            }
-            for (int i = 0; i < app.tab_count; i++) {
-                Tab *t = app.tabs[i];
-                bool on = i == app.active && !coder_on && !vedit_on && !dl_on;
-                BareId tab_id = BARE_IDI("tab", t->uid);
-                uint32_t tool_glyph = 0;   /* a tool in place of the folder gives the tab its name and icon */
-                const char *tool = ui_tools_tab_title(t, &tool_glyph);
-                bool tab_hot = ui_dnd_hot(tab_id);
-                bare_row(.id = tab_id, .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 6.0f, 0, small ? 3.0f : 12.0f }, .gap = 8,
-                         .clip = small, .justify = small ? BARE_CENTER : BARE_START,
-                         .color = tab_hot ? L.accent_soft : BARE_CLEAR,
-                         .border = tab_hot ? 1.0f : 0, .border_color = L.accent,
-                         .a11y = { .role = BARE_ROLE_TAB, .label = tool ? tool : t->title, .selected = on, .index = i + 1,
-                                   .count = slots },
-                         .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
-                         .hover = { .color = on ? BARE_CLEAR : L.hover }, .animate = L.fast,
-                         .animate_layout = L.ui,
-                         .cursor = BARE_CURSOR_ARROW) {   /* takes the press, also when active: not a window drag */
-                    BareState s = bare_this();
-                    if (i < MAX_TABS) tab_rects[i] = s.rect;
-                    if (s.clicked) activate = i;
-                    if (s.middle_clicked) close_i = i;   /* middle-click closes the tab, as in a browser */
-                    if (t->kind == LOC_DIR && t->path) ui_dnd_zone(tab_id, s.rect, t->path);   /* files dropped on the tab go into its folder */
-                    else ui_dnd_rest_zone(tab_id, s.rect);
-                    if (drag_rests(tab_id, on)) activate = i;
-                    ui_tabdock_tab(i, s);   /* drag: a new place, a new window, or another window */
-                    if (small && on) {}      /* the X stands in the place of the icon */
-                    else if (tool) ui_icon(tool_glyph, L.compact ? 12.0f : 14.0f, on ? L.text : L.muted);
-                    else tab_glyph(t, L.compact ? 14.0f : 16.0f, on ? L.text : L.muted);
-                    if (!small) bare_text(tool ? tool : t->title, .font = app.font, .size = L.font, .color = on ? L.text : L.muted,
-                              .weight = on && L.liquid ? BARE_SEMIBOLD : BARE_REGULAR, .nowrap = true, .ellipsis = true,
-                              .shadow = L.text_shadow, .animate = L.fast);
-                    if (!small) bare_box(.width = BARE_GROW);
-                    bool show_x = on || s.hovered;
-                    if (!small || on) bare_stack(.id = BARE_IDI("tab_x", t->uid), .width = 22, .height = 22, .radius = L.liquid ? 11.0f : 4.0f,
-                               .a11y = { .role = BARE_ROLE_BUTTON, .label = "Close tab", .keys = on ? "Ctrl+W" : NULL },
-                               .align = BARE_CENTER, .opacity = show_x ? 1.0f : BARE_ZERO,
-                               .hover = { .color = L.hover }, .press = { .scale = 0.85f }, .animate = L.fast) {
-                        if (bare_this().clicked) close_i = i;
-                        ui_icon(IC_CLOSE, 9, L.muted);
-                    }
-                }
-            }
+            if (dl_on || vedit_on || coder_on || tabs)
+                tab_knob(BARE_ID("tab_knob"), dl_on ? dl_rect : vedit_on ? vedit_rect : coder_on ? coder_rect : tab_rects[app.active < MAX_TABS ? app.active : 0], strip);
+            for (int k = 0; k < tabs; k++)
+                folder_tab(list[k], k + 1, slots, tab_w, h, list[k] == app.active && !coder_on && !vedit_on && !dl_on, &pick);
             if (coder_tab) {   /* the Editor tab (ui_coder.c): the open documents, after the folder tabs */
                 bool dot = ui_coder_unsaved() > 0;
                 bare_row(.id = BARE_ID("tab_coder"), .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 12.0f, 0, small ? 3.0f : 12.0f }, .gap = small ? 2.0f : 8.0f,
                          .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Editor", .selected = coder_on,
-                                   .index = app.tab_count + 1, .count = slots },
+                                   .index = tabs + 1, .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
                          .hover = { .color = coder_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
@@ -221,7 +284,7 @@ void ui_titlebar(void) {
                 bare_row(.id = BARE_ID("tab_vedit"), .width = tab_w, .height = h, .pad = { 0, small ? 3.0f : 12.0f, 0, small ? 3.0f : 12.0f }, .gap = small ? 2.0f : 8.0f,
                          .clip = small, .justify = small ? BARE_CENTER : BARE_START,
                          .a11y = { .role = BARE_ROLE_TAB, .label = "Video editor", .selected = vedit_on,
-                                   .index = app.tab_count + (coder_tab ? 2 : 1), .count = slots },
+                                   .index = tabs + (coder_tab ? 2 : 1), .count = slots },
                          .align = BARE_CENTER, .radius = L.part[TP_TABS] == 1 ? L.r_control - 1 : L.liquid ? h / 2 : 8,
                          .hover = { .color = vedit_on ? BARE_CLEAR : L.hover }, .animate = L.fast, .animate_layout = L.ui) {
                     BareState s = bare_this();
@@ -262,21 +325,20 @@ void ui_titlebar(void) {
                 }
             }
         }
-        BareState plus = ui_icon_button(BARE_ID("newtab"), IC_ADD, true, "New tab");
-        if (plus.clicked) app_new_tab(LOC_HOME, NULL, true);
+        if (tabs && ui_icon_button(BARE_ID("newtab"), IC_ADD, true, "New tab").clicked) app_new_tab(LOC_HOME, NULL, true);
         bare_box(.width = BARE_GROW, .height = 1);   /* empty title bar: drags the window */
         caption_buttons();
     }
-    if (close_i >= 0) app_close_tab(close_i);
+    if (pick.close >= 0) app_close_tab(pick.close);
     else if (dl_close) ui_download_close_tab();
     else if (dl_click) ui_download_show(true);   /* it hides the Editor tab and the Video editor tab */
     else if (coder_click) { ui_vedit_show(false); ui_download_show(false); ui_coder_show(true); }
     else if (vedit_click) { ui_download_show(false); ui_vedit_show(true); }   /* it hides the Editor tab */
-    else if (activate >= 0) {
+    else if (pick.activate >= 0) {
         if (coder_on) ui_coder_show(false);   /* a folder tab hides the Editor tab */
         ui_vedit_show(false);                 /* and the Video editor tab; the edit stays */
         ui_download_show(false);              /* and the Downloads tab; the downloads go on */
-        if (activate != app.active || app.pane) { app.active = activate; app.pane = 0; app_end_edit(); }
+        app_activate(pick.activate);
     }
 }
 
@@ -1049,7 +1111,7 @@ void ui_header(void) {
                          .radius = 12, .hover = { .color = L.hover }, .cursor = BARE_CURSOR_TEXT, .animate = L.fast) {
                     BareState s = bare_this();
                     addr_rect = s.rect;
-                    tab_glyph(t, L.glassy ? 22.0f : 26.0f, L.text);
+                    tab_glyph(t, true, L.glassy ? 22.0f : 26.0f, L.text);
                     const char *title = t->kind == LOC_HOME ? "Home" : t->title;
                     bare_text(title, .font = app.display, .size = L.glassy ? L.title : 27.0f, .color = L.text, .letter_spacing = -0.2f,
                               .nowrap = true, .ellipsis = true, .shadow = L.text_shadow);

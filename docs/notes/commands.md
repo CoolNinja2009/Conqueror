@@ -96,8 +96,15 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:copy [destination] [items...]` | Copies the selection, or the items you name, to a folder. |  | changes files |
 | `:pane copy` | Copies the selection into the folder of the other pane. |  | changes files |
 | `:pane move` | Moves the selection into the folder of the other pane. |  | changes files |
-| `:pane other` | Moves the focus to the other pane of split view. | F6 |  |
-| `:split` | Opens or closes the second pane. |  |  |
+| `:pane other` | Moves the focus to the pane that had it before. |  |  |
+| `:pane next` | Moves the focus to the next pane. Alt+1 to Alt+4 go to a pane. | F6 |  |
+| `:pane close` | Closes the pane and its tabs. Ctrl+Shift+T opens the tabs again. | Ctrl+Shift+W |  |
+| `:pane tab` | Moves the tab to the other pane. With one pane, it makes a new pane. |  |  |
+| `:split` | Opens a second pane at the right. With two or more panes, it puts all tabs into the pane with the focus. | Ctrl+\ |  |
+| `:split right` | Opens a pane at the right of this one, with a copy of the tab. | Alt+Shift+Right |  |
+| `:split left` | Opens a pane at the left of this one, with a copy of the tab. | Alt+Shift+Left |  |
+| `:split down` | Opens a pane below this one, with a copy of the tab. | Alt+Shift+Down |  |
+| `:split up` | Opens a pane above this one, with a copy of the tab. | Alt+Shift+Up |  |
 | `:select all` | Selects every item. | Ctrl+A |  |
 | `:select none` | Clears the selection. |  |  |
 | `:path copy [items...]` | Copies the paths of the selection, or of this folder, as text. | Ctrl+Shift+C |  |
@@ -278,7 +285,7 @@ the current folder. An argument with `many` takes all the words that follow it.
 | `:download pause` | Pauses all downloads. |  | rules can run it |
 | `:download resume` | Starts all paused downloads again. |  | rules can run it |
 | `:download limit <speed>` | Sets the download speed limit, for example 2M or 0 for no limit. |  | rules can run it |
-| `:compare [folder] [other]` | Compares two folders and shows what a sync copies and deletes. With one folder, it compares this folder with it. With no folder, it compares the two panes of split view. |  | tool view |
+| `:compare [folder] [other]` | Compares two folders and shows what a sync copies and deletes. With one folder, it compares this folder with it. With no folder, it compares this pane with the other pane. |  | tool view |
 | `:duplicates [folder]` | Finds the files with the same content in this folder, or in the folder you name. |  | tool view |
 | `:diskmap [folder]` | Shows the items of this folder, or of the folder you name, as rectangles with an area for each size. |  | tool view |
 | `:tag <tags...>` | Adds the tags to the selection. Put commas between two or more tags. |  | rules can run it |

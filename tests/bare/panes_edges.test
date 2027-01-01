@@ -1,0 +1,22 @@
+# The edges between the panes: a drag changes the sizes, and a double-click makes them equal. The pixels of this script are for
+# the window of 1280 x 800 that a hidden test has.
+# env: CONQUEROR_APPEARANCE=normal dark
+key ctrl+backslash
+expect #pane[1]
+key alt+shift+down
+expect #pane[2]
+expect slider "Width of the pane on the left" value "50"
+drag slider "Width of the pane on the left" by 211 0
+expect slider "Width of the pane on the left" value "70"
+drag slider "Height of the pane above" by 0 -58
+expect slider "Height of the pane above" value "40"
+# a pane keeps its smallest size
+drag slider "Width of the pane on the left" by 400 0
+expect slider "Width of the pane on the left" value "81"
+double-click slider "Width of the pane on the left"
+expect slider "Width of the pane on the left" value "50"
+expect slider "Height of the pane above" value "40"
+# the edge goes with its pane
+key ctrl+shift+w
+expect slider "Height of the pane above" gone
+expect slider "Width of the pane on the left"

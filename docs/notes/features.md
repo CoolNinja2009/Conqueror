@@ -128,7 +128,7 @@ places the icons of Windows. An icon that you set for a folder stays the same in
 - In the command palette, Ctrl+Enter or Ctrl+click opens a place or a tool in a new tab.
 - Downloads always has a tab of its own.
 - Ctrl+T opens a tab, Ctrl+W closes it, and Ctrl+Shift+T opens a closed tab again.
-- Ctrl+Tab and Ctrl+1 to Ctrl+9 change the tab.
+- Ctrl+Tab and Ctrl+1 to Ctrl+9 change the tab. In split view, they change the tab of the pane with the focus.
 - **Move tab to a new window** in Ctrl+K moves the history, layout and view of the tab to a second window. You can
   also drag tabs between windows.
 - Drag files to a tab and hold them there for 0.6 seconds: the tab opens, and you can drop the files on a folder in it.
@@ -146,11 +146,28 @@ places the icons of Windows. An icon that you set for a folder stays the same in
 
 ### Split view
 
-**Split view** (View menu or command palette) puts a second pane beside the first. Each pane has its own folder
-and history. A click in a pane, or F6, gives it the focus. The address bar, keys and commands act on the pane
-with the focus. *Copy to the other pane* and *Move to the other pane* show where the items go and ask first.
-A drag from one pane into the other works as each drop does. Ctrl+W in the second pane, or its close button,
-closes it.
+The file area holds up to four panes, side by side and above each other. Each pane has its own tabs, folder, history, view
+and selection.
+
+- **Drag a tab to an edge** of the file area or of a pane: left, right, top or bottom. A colored area shows where the new pane
+  goes. Esc stops the drag. A drop on the tab bar or in the middle of another pane puts the tab into that pane.
+- Hold Ctrl when you release the tab to copy it. The copy has the same folder and history.
+- A tab that you release in the middle of its own pane, or out of the window, opens a new window.
+- **Split view** (Ctrl+\, the View menu or the command palette) opens a second pane at the right. With two or more panes,
+  it puts all tabs into the pane with the focus. Alt+Shift and an arrow opens a pane at that side.
+- Drag the edge between two panes to change their sizes. Double-click it to make them equal.
+- A click in a pane gives it the focus. F6 goes to the next pane, and Alt+1 to Alt+4 go to a pane. The small map in the
+  title bar also shows the panes: the colored one has the focus, and a click goes to a pane. The address bar, keys and
+  commands act on the pane with the focus.
+- A pane closes with its last tab, and the others take its space. Ctrl+Shift+W closes the pane with all its tabs, and
+  Ctrl+Shift+T opens them again.
+- **The other pane** is the pane that had the focus before this one. *Copy to the other pane* and *Move to the other pane*
+  show where the items go and ask first. *Move the tab to the other pane* (`:pane tab`) moves the tab.
+- A drag of files from one pane into another works as each drop does.
+- The panes, their tabs and their sizes come back after a restart. A workspace keeps them too.
+
+A window holds 24 tabs in all its panes. A pane is not smaller than 200 × 140 pixels. Tools such as Clean and Disks, and the
+editors, use the whole file area.
 
 ## Views and the preview pane
 
@@ -264,7 +281,7 @@ Right-click an item, a selection, the empty space of a folder, a Home tile, a dr
 
 You can use the app without a mouse:
 
-- F6 (Shift+F6 back) moves the keys between the sidebar, the folder and the second pane.
+- F6 (Shift+F6 back) moves the keys between the sidebar and the panes.
 - In the sidebar, on Home, on This PC and in the Sort, View and More menus, the arrows move to the nearest item.
   Home and End go to the first and last item. Enter or Space opens the item, and Shift+F10 opens its menu. Esc
   leaves the sidebar.
@@ -866,8 +883,8 @@ The list of downloads is in `%LOCALAPPDATA%\Conqueror\downloads`. `CONQUEROR_DL_
 
 These tools show in place of the folder view of a tab.
 
-- `:compare FOLDER` compares the folder of the tab with another folder. With no folder, it compares the two panes
-  of split view. It shows what a sync copies and deletes, and you can change the action of each item. A sync moves
+- `:compare FOLDER` compares the folder of the tab with another folder. With no folder, it compares this pane
+  with the other pane. It shows what a sync copies and deletes, and you can change the action of each item. A sync moves
   the items that it replaces or deletes to the Recycle Bin first. One Ctrl+Z undoes all of it.
 - `:duplicates` finds the files with the same bytes.
 - `:diskmap` opens [Tree view](#tree-view).
@@ -941,8 +958,8 @@ Conqueror.exe --picker save --dir "C:\Projects" --name "Draft" --ext txt
 
 ## Workspaces, plugins and portable mode
 
-- **Workspaces.** `:workspace save <name>` keeps the tabs (folder, sort, view, column widths), the split view with
-  the second pane, and the sidebar and preview pane with their widths. `:workspace open <name>` saves the open
+- **Workspaces.** `:workspace save <name>` keeps the tabs (folder, sort, view, column widths), the panes with
+  their places and sizes, and the sidebar and preview pane with their widths. `:workspace open <name>` saves the open
   workspace first and then opens the other one. Ctrl+Shift+T opens the tabs that were open before.
   `:workspace show` (or *Settings > Startup*) opens the Workspaces sheet.
 - **Plugins.** A plugin is a folder in `<state folder>\plugins` with `plugin.json` and Lua scripts. It can add

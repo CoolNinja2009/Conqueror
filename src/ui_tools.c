@@ -311,6 +311,11 @@ bool ui_tools_map_shown(void) {
     return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav;
 }
 
+/* The Tree is open for this tab, also in a pane without the focus. */
+bool ui_tools_map_on(const Tab *t) {
+    return T.tool == TOOL_MAP && t && t->uid == T.tab && t->nav == T.nav && (t != active_tab() || ui_tools_map_shown());
+}
+
 const wchar_t *ui_tools_map_dir(void) {
     return ui_tools_map_shown() ? T.map_dir : NULL;
 }
@@ -868,7 +873,7 @@ void ui_tools_frame(void) {
         close_tool();
         return;
     }
-    if (T.tool == TOOL_MAP && active && active->uid != T.tab) {
+    if (T.tool == TOOL_MAP && active && active->uid != T.tab && (want_tree_view || !app_tab_shown(t))) {   /* in another pane it stays */
         if (T.map_from_view || want_tree_view) {
             close_tool();
             if (want_tree_view && T.phase == PH_IDLE) open_map_internal(active, active->path, true);
@@ -2216,6 +2221,7 @@ bool ui_tools_keys(void) {
             }
             return ui_cmd(UC_MAP_ZOOM, active_tab());
         }
+        if (bare_key_down(BARE_KEY_ALT)) return false;   /* Alt and an arrow go through the history or open a pane */
         bool next = bare_key_pressed(BARE_KEY_RIGHT) || bare_key_pressed(BARE_KEY_DOWN);
         if (T.file_view) {
             if (T.matches && (next || bare_key_pressed(BARE_KEY_LEFT) || bare_key_pressed(BARE_KEY_UP))) {

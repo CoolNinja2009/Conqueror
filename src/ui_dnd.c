@@ -379,7 +379,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
-            if (i == app.active) tab_select_soon(app.tabs[i], leaf);
+            if (app_tab_shown(app.tabs[i])) tab_select_soon(app.tabs[i], leaf);
         }
 }
 
@@ -610,8 +610,8 @@ static void loop_frame(bool now) {
 /* A tab from a Conqueror window (ui_tabdock.c): it goes to the tab bar, not to a folder. */
 static struct { bool on; char token[40]; PlatDragData *data; uint32_t effect; BareVec2 at; } TabDrag;
 
-static uint32_t tab_over(BareVec2 at) {
-    uint32_t e = ui_tabdock_over(at);
+static uint32_t tab_over(BareVec2 at, uint32_t ks) {
+    uint32_t e = ui_tabdock_over(at, (ks & PLAT_DRAG_CTRL) != 0);
     TabDrag.at = at;
     if (e != TabDrag.effect && TabDrag.data)
         plat_dnd_describe(TabDrag.data, e ? PLAT_DROP_IMAGE_MOVE : PLAT_DROP_IMAGE_NONE,
@@ -625,7 +625,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
     if (TabDrag.on) {
         TabDrag.data = data;
         TabDrag.effect = 0xFFFFFFFFu;   /* describe it the first time */
-        return tab_over(pointer_at(x, y));
+        return tab_over(pointer_at(x, y), ks);
     }
     if (!D.ours) {
         drag_clear();
@@ -649,7 +649,7 @@ static uint32_t dt_enter(PlatDragData *data, uint32_t ks, int x, int y, uint32_t
 }
 
 static uint32_t dt_over(uint32_t ks, int x, int y, uint32_t allowed) {
-    if (TabDrag.on) return tab_over(pointer_at(x, y));
+    if (TabDrag.on) return tab_over(pointer_at(x, y), ks);
     if (!D.active) return PLAT_DROP_NONE;
     D.allowed = allowed;
     if (!D.ours) D.right = (ks & PLAT_DRAG_RIGHT) != 0;
@@ -679,7 +679,7 @@ static void dt_leave(void) {
 }
 
 static uint32_t dt_drop_at(uint32_t ks, int x, int y, uint32_t allowed) {
-    if (TabDrag.on) return tab_over(pointer_at(x, y));
+    if (TabDrag.on) return tab_over(pointer_at(x, y), ks);
     uint32_t e = PLAT_DROP_NONE;
     if (D.active) {
         D.allowed = allowed;

@@ -1,0 +1,13 @@
+# The second part of panes_restore.test.
+expect #pane[2]
+expect tab "files" in #pane[0] selected
+expect tab "Alpha" in #pane[1]
+expect tab "Home" in #pane[1] selected
+expect tab "Home" in #pane[2] selected
+expect slider "Width of the pane on the left" value "40"
+expect slider "Height of the pane above" value "50"
+# the pane with the focus is the second one
+key ctrl+w
+expect tab "Home" in #pane[1] gone
+expect tab "Alpha" in #pane[1] selected
+expect row "inside.txt" in #pane[1]

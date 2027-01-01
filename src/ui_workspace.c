@@ -1,7 +1,7 @@
 /* ui_workspace.c: workspaces in the app (ui_workspace.h; docs/plans/m14-workspaces.md, section 2).
  *
  * A save makes a WsLayout from the window: each folder tab (its location, sort, view and column widths), the active
- * tab, the split view with the second pane, and the sidebar and the preview pane with their widths. An open saves the
+ * tab, the panes, and the sidebar and the preview pane with their widths. An open saves the
  * workspace that is open now (so a switch back gives the same tabs), then puts the tabs now in the closed list and
  * opens the tabs of the workspace (app_replace_tabs). Each tab opens its folder as any navigation does, on a worker:
  * a folder that is not there shows "not found" in its tab. The setting workspace.current keeps the open name.
@@ -78,11 +78,14 @@ static void tab_of(const Tab *t, WsTab *out) {
 
 static void capture(WsLayout *l) {
     memset(l, 0, sizeof *l);
-    for (int i = 0; i < app.tab_count && l->ntabs < WS_MAX_TABS; i++) tab_of(app.tabs[i], &l->tabs[l->ntabs++]);
+    for (int i = 0; i < app.tab_count && l->ntabs < WS_MAX_TABS; i++) {
+        WsTab *w = &l->tabs[l->ntabs++];
+        tab_of(app.tabs[i], w);
+        w->pane = app.tabs[i]->pane;
+        w->open = app_tab_shown(app.tabs[i]);
+    }
     l->active = app.active;
-    l->split = app.split && app.pane2;
-    if (l->split) tab_of(app.pane2, &l->pane2);
-    l->pane = l->split ? app.pane : 0;
+    if (app_is_split()) panes_write(&app.panes, l->panes, sizeof l->panes);
     l->sidebar = app.sidebar;
     l->preview = app.preview;
     l->sidebar_w = ui_edge_w(UI_EDGE_SIDEBAR);
@@ -111,20 +114,24 @@ static Tab *make_tab(const WsTab *w) {
 
 static void apply(const WsLayout *l) {
     Tab *tabs[MAX_TABS];
-    int n = 0;
-    for (int i = 0; i < l->ntabs && n < MAX_TABS; i++)
-        if ((tabs[n] = make_tab(&l->tabs[i])) != NULL) n++;
+    int n = 0, active = 0;
+    PaneLayout panes;
+    panes_read(&panes, l->panes);       /* "" and a damaged text give one pane */
+    uint32_t open[PANES_MAX] = { 0 };
+    int over = l->ntabs - MAX_TABS;     /* an older version had room for one more tab, in the second pane: leave out a tab behind another */
+    for (int i = 0; i < l->ntabs && n < MAX_TABS; i++) {
+        const WsTab *w = &l->tabs[i];
+        if (over > 0 && !w->open && i != l->active) { over--; continue; }
+        Tab *t = tabs[n] = make_tab(w);
+        if (!t) continue;
+        t->pane = panes_has(&panes, w->pane) ? w->pane : -1;
+        if (w->open && t->pane >= 0) open[t->pane] = t->uid;
+        if (i == l->active) active = n;
+        n++;
+    }
     if (!n && (tabs[0] = tab_new(LOC_HOME, NULL)) != NULL) n = 1;
     if (!n) return;
-    app_replace_tabs(tabs, n, l->active);
-    if (l->split) {
-        Tab *p2 = make_tab(&l->pane2);
-        if (p2) {
-            app.pane2 = p2;
-            app.split = true;
-            app.pane = l->pane == 1 ? 1 : 0;
-        }
-    }
+    app_replace_tabs(tabs, n, active, &panes, open);
     app.sidebar = l->sidebar;   /* settings_save (main.c) keeps them */
     app.preview = l->preview;
     ui_edge_set(UI_EDGE_SIDEBAR, l->sidebar_w);

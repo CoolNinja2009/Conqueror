@@ -2926,8 +2926,11 @@ static void ended_row(AJob *j, int i) {
 
 /* ---- the Extract Bar (shown above the file list in Normal, Liquid and Nexus when inside an archive) -------- */
 
+/* Two panes can show an archive, each with this bar. */
+static BareId bar_id(const char *name) { return bare_id_index(name, ui_pane); }
+
 static void bar_badge(const char *id, uint32_t glyph, const char *text, BareColor fg, BareColor bg, bool *clicked) {
-    bare_row(.id = BARE_ID(id), .height = 22, .pad = { 0, 8, 0, 8 }, .gap = 4, .align = BARE_CENTER,
+    bare_row(.id = bar_id(id), .height = 22, .pad = { 0, 8, 0, 8 }, .gap = 4, .align = BARE_CENTER,
              .radius = L.liquid ? 11.0f : 4.0f, .color = bg, .border = 1,
              .border_color = BARE_RGBA(fg.r, fg.g, fg.b, 85),
              .hover = { .color = clicked ? BARE_RGBA(fg.r, fg.g, fg.b, 42) : bg }) {
@@ -2978,12 +2981,12 @@ void ui_arc_bar(Tab *t) {
     if (v->state == AV_LISTING) bare_wake_in(0.05f);
 
     bare_row(.width = BARE_GROW, .pad = L.liquid ? (BareEdges){ 4, 10, 4, 10 } : (BareEdges){ 0 }) {
-        bare_row(.id = BARE_ID("arc_bar"), .width = BARE_GROW, .height = L.liquid ? 48.0f : 44.0f,
+        bare_row(.id = bar_id("arc_bar"), .width = BARE_GROW, .height = L.liquid ? 48.0f : 44.0f,
                  .pad = { 0, 10, 0, 12 }, .gap = 10, .align = BARE_CENTER,
                  .color = L.liquid ? BARE_RGBA(L.accent.r, L.accent.g, L.accent.b, L.dark ? 26 : 18) : L.field,
                  .border = L.liquid ? 1.0f : 0, .border_color = L.hairline,
                  .radius = L.liquid ? 14.0f : 0) {
-            bare_row(.id = BARE_ID("arc_bar_info_grp"), .width = BARE_GROW, .gap = 7, .align = BARE_CENTER, .clip = true) {
+            bare_row(.id = bar_id("arc_bar_info_grp"), .width = BARE_GROW, .gap = 7, .align = BARE_CENTER, .clip = true) {
                 ui_icon(IC_ZIP, 16, L.accent);
                 bar_badge("arc_bar_fmt", 0, fmt_buf, L.accent, L.accent_soft, NULL);
                 bare_text(aname, .font = app.font, .size = 13, .weight = BARE_SEMIBOLD, .color = L.text, .nowrap = true,
@@ -3017,25 +3020,25 @@ void ui_arc_bar(Tab *t) {
                 }
             }
             bare_box(.width = 1, .height = 22, .color = L.hairline);
-            bare_row(.id = BARE_ID("arc_bar_acts"), .gap = 4, .align = BARE_CENTER) {
-                if (ui_button(BARE_ID("arc_bar_all"), IC_DOWNLOAD, "Extract all" ELLIPSIS, ready && free_slot() >= 0, true).clicked)
+            bare_row(.id = bar_id("arc_bar_acts"), .gap = 4, .align = BARE_CENTER) {
+                if (ui_button(bar_id("arc_bar_all"), IC_DOWNLOAD, "Extract all" ELLIPSIS, ready && free_slot() >= 0, true).clicked)
                     ui_arc_extract(t, false);
-                if (ui_button(BARE_ID("arc_bar_here"), 0, "Here", ready && free_slot() >= 0, false).clicked)
+                if (ui_button(bar_id("arc_bar_here"), 0, "Here", ready && free_slot() >= 0, false).clicked)
                     ui_arc_extract_here(t);
-                if (sel_n > 0 && ui_button(BARE_ID("arc_bar_sel"), IC_OPEN, "Selected" ELLIPSIS, ready && free_slot() >= 0, false).clicked)
+                if (sel_n > 0 && ui_button(bar_id("arc_bar_sel"), IC_OPEN, "Selected" ELLIPSIS, ready && free_slot() >= 0, false).clicked)
                     ui_arc_extract(t, true);
-                if (ui_icon_button(BARE_ID("arc_bar_test"), IC_CHECK, ready && free_slot() >= 0, "Test integrity").clicked)
+                if (ui_icon_button(bar_id("arc_bar_test"), IC_CHECK, ready && free_slot() >= 0, "Test integrity").clicked)
                     ui_arc_test(t);
-                if (ui_icon_button(BARE_ID("arc_bar_add"), IC_ADD, can_chg, "Add files to archive").clicked)
+                if (ui_icon_button(bar_id("arc_bar_add"), IC_ADD, can_chg, "Add files to archive").clicked)
                     ui_arc_add_files(t);
-                if (ui_icon_button(BARE_ID("arc_bar_mkdir"), IC_FOLDER, can_chg, "New folder in archive").clicked)
+                if (ui_icon_button(bar_id("arc_bar_mkdir"), IC_FOLDER, can_chg, "New folder in archive").clicked)
                     ui_arc_mkdir(t);
                 if (is_zip &&
-                    ui_icon_button(BARE_ID("arc_bar_cmt_btn"), IC_DOC, ready, "Add or edit ZIP comment").clicked)
+                    ui_icon_button(bar_id("arc_bar_cmt_btn"), IC_DOC, ready, "Add or edit ZIP comment").clicked)
                     ui_arc_comment_open(archive);
-                if (ui_icon_button(BARE_ID("arc_bar_conv"), IC_ZIP, ready, "Convert archive").clicked)
+                if (ui_icon_button(bar_id("arc_bar_conv"), IC_ZIP, ready, "Convert archive").clicked)
                     ui_arc_convert_open(archive);
-                if (ui_icon_button(BARE_ID("arc_bar_info"), IC_INFO, ready, "Archive info").clicked)
+                if (ui_icon_button(bar_id("arc_bar_info"), IC_INFO, ready, "Archive info").clicked)
                     ui_arc_info_open(archive);
             }
         }
