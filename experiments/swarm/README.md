@@ -12,6 +12,7 @@ Swarm is a test program: a music visualizer with up to four million particles in
 - A song gets a new form about each 12 seconds and at each drop. No form comes two times in one song.
 - Before a drop, the particles become one of eight things: a black hole, a string, a crystal, a storm, a shell, a tunnel, three balls or a wall. The explosion has five kinds.
 - `song.c` gives each drop a value for its force. A heavy drop throws the particles fast and far. A light drop gives a small and slow burst.
+- The hardest bass hits between the drops explode too, with 3.6 seconds or more between two explosions. A new form comes out of an explosion when one is near. Quiet parts have none.
 
 ## Keys
 

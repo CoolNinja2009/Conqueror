@@ -34,7 +34,19 @@ TEST(parts_and_drops) {
     CHECK(m.part[0].kind == m.part[2].kind && m.part[1].kind == m.part[3].kind && m.part[0].kind != m.part[1].kind);
     CHECK(m.part[1].power > 0.9f && m.part[0].power < 0.1f);
     CHECK(song_part_at(&m, 0) == 0 && song_part_at(&m, 25) == 1 && song_part_at(&m, 79) == 3);
-    CHECK(song_next_drop(&m, 21) == &m.drop[1] && song_last_drop(&m, 21) == &m.drop[0] && !song_last_drop(&m, 5) && !song_next_drop(&m, 70));
+    CHECK(song_next_drop(&m, 21) == &m.drop[1] && !song_next_drop(&m, 70));
+    /* Explosions: each drop, more of them while the drums play, none in the quiet parts, and time between them. */
+    CHECK(m.nblasts >= 8 && m.nblasts <= 12);
+    int drops = 0;
+    for (int i = 0; i < m.nblasts; i++) {
+        double t = m.blast[i].at;
+        drops += t == m.drop[0].at || t == m.drop[1].at;
+        CHECK((t > 19.8 && t < 40.2) || t > 59.8);
+        CHECK(i == 0 || t - m.blast[i - 1].at > 3.5);
+        CHECK(m.blast[i].punch >= 0.4f && m.blast[i].punch <= 1);
+    }
+    CHECK(drops == 2);
+    CHECK(!song_last_blast(&m, 5) && song_last_blast(&m, m.blast[1].at + 1) == &m.blast[1]);
     free(x);
 }
 
@@ -42,7 +54,7 @@ TEST(short_and_silent) {
     static float x[RATE * 30];
     SongMap m;
     CHECK(song_map(x, RATE / 10, RATE, &m) && m.nparts == 1 && !m.ndrops);
-    CHECK(song_map(x, RATE * 30, RATE, &m) && m.nparts == 1 && !m.ndrops);
+    CHECK(song_map(x, RATE * 30, RATE, &m) && m.nparts == 1 && !m.ndrops && !m.nblasts);
 }
 
 int main(void) {

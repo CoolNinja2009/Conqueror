@@ -283,6 +283,15 @@ static int draw_form(unsigned *h, int *last, unsigned char *had, bool cover) {
     return form;
 }
 static int by_start(const void *a, const void *b) { double d = ((const Piece *)a)->at - ((const Piece *)b)->at; return d < 0 ? -1 : d > 0; }
+/* The explosion that is nearest to a time, when it is near: a new form comes out of it. */
+static double at_blast(const SongMap *m, double t, double after, double before) {
+    double at = t, nearest = 4;
+    for (int i = 0; i < m->nblasts; i++) {
+        double b = m->blast[i].at;
+        if (fabs(b - t) < nearest && b > after + 4 && b < before - 4) nearest = fabs(b - t), at = b;
+    }
+    return at;
+}
 static void plan_show(const Song *s) {
     unsigned h = song_hash(s), colours = h / 7;
     static unsigned char had[2048];
@@ -310,9 +319,11 @@ static void plan_show(const Song *s) {
         double end = i + 1 < nb ? border[i + 1] : s->map.duration, from = border[i];
         int kind = s->map.part[song_part_at(&s->map, from + 0.1)].kind, pieces = (int)((end - from) / 12.5 + 0.5);
         if (pieces < 1) pieces = 1;
+        double start = from;
         for (int k = 0; k < pieces && Show.n < PIECES; k++) {
+            if (k) start = at_blast(&s->map, from + (end - from) * k / pieces, start, end);
             int form = draw_form(&h, &last, had, A.cover != 0);
-            Show.piece[Show.n++] = (Piece){ from + (end - from) * k / pieces, form, (int)(((unsigned)kind + colours) % 6) };
+            Show.piece[Show.n++] = (Piece){ start, form, (int)(((unsigned)kind + colours) % 6) };
         }
     }
 }
@@ -535,13 +546,14 @@ int main(int argc, char **argv) {
         if (s) {
             Piece p = piece_at(s, t);
             plan_form = p.form, plan_skin = p.skin, next_form = piece_at(s, t + 4).form;
-            const SongDrop *next = song_next_drop(&s->map, t), *last = song_last_drop(&s->map, t);
+            const SongDrop *next = song_next_drop(&s->map, t);
+            const SongBlast *last = song_last_blast(&s->map, t);
             if (next && next->force > 0.3f && on) hole = ease(1 - (float)(next->at - t) / 1.9f);
             if (last) since = (float)(t - last->at), force = last->force, punch = last->punch;
-            /* What comes before a drop, and how it explodes: each drop of a song has its own. */
+            /* What comes before a drop, and how each explosion goes: the next one is different. */
             unsigned h = song_hash(s);
             if (next) builds = (int)((h / 11 + (unsigned)(next - s->map.drop) * (3 + h % 2 * 2)) % BUILD_KINDS);
-            if (last) burst = (int)((h / 5 + (unsigned)(last - s->map.drop) * 2) % 5);
+            if (last) burst = (int)((h / 5 + (unsigned)(last - s->map.blast) * 2) % 5);
             if (build >= 0) builds = build % BUILD_KINDS;
             if (since > 20) force = 0;
         } else {
@@ -592,7 +604,7 @@ int main(int argc, char **argv) {
                         label(bare_fmt("N and B: next and previous of %d shapes    L: list of shapes    1 to 9: the first shapes", form_count()), 15, 0.8f);
                         label("A: the song selects the shapes    R: new shapes for this song    C: colors    P: number of particles", 15, 0.8f);
                         label("Space: pause    Left and Right: 5 seconds    Up and Down: volume    F: full screen", 15, 0.8f);
-                        if (s) label(bare_fmt("%.0f of %.0f seconds    %d parts    %d drops", t, s->map.duration, s->map.nparts, s->map.ndrops), 15, 0.6f);
+                        if (s) label(bare_fmt("%.0f of %.0f seconds    %d parts    %d drops    %d explosions", t, s->map.duration, s->map.nparts, s->map.ndrops, s->map.nblasts), 15, 0.6f);
                         label(bare_fmt("%.0f frames a second", dt > 0 ? 1 / (double)dt : 0), 15, 0.6f);
                     } else if (named > 0) label(form_name(form >= 0 ? form : in.form), 22, 0.95f * ease(named * 2));
                     else if (!s) label("Drop a song here. H shows the keys.", 18, 0.85f);
@@ -607,6 +619,7 @@ int main(int argc, char **argv) {
                 told = s;
                 for (int i = 0; i < s->map.nparts; i++) printf("part %.1f kind %d\n", (double)s->map.part[i].start, s->map.part[i].kind);
                 for (int i = 0; i < s->map.ndrops; i++) printf("drop %.2f force %.2f punch %.2f\n", (double)s->map.drop[i].at, (double)s->map.drop[i].force, (double)s->map.drop[i].punch);
+                for (int i = 0; i < s->map.nblasts; i++) printf("blast %.2f punch %.2f\n", s->map.blast[i].at, (double)s->map.blast[i].punch);
                 for (int i = 0; i < Show.n; i++) printf("piece %.1f %s\n", Show.piece[i].at, form_name(Show.piece[i].form));
             }
             printf("t=%.2f fps=%.0f slowest_ms=%.1f form=%s hole=%.2f parts=%d drops=%d\n", t, nslow / slow, slowest * 1000, form_name(swarm_gpu_form()), (double)hole,
