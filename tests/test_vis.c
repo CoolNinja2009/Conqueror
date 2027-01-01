@@ -740,7 +740,7 @@ TEST(options) {
 
 typedef struct Fake {
     int64_t pos, length;        /* samples; length < 0: no end */
-    int mode;                   /* 0: normal, 1: read never returns (until release is set), 2: open fails */
+    int mode;                   /* 0: normal, 1: read never returns (until release is set), 2: open fails, 3: the first read waits for release */
     volatile LONG opens, closes, frees, cancelled;
     HANDLE release;
 } Fake;
@@ -763,6 +763,7 @@ static int fake_read(void *self, int16_t *out, int max) {
         WaitForSingleObject(k->release, INFINITE);
         return -1;
     }
+    if (k->mode == 3) WaitForSingleObject(k->release, INFINITE);
     if (k->cancelled) return -1;
     int n = max;
     if (k->length >= 0 && k->pos + n > k->length) n = (int)(k->length - k->pos);
@@ -940,6 +941,28 @@ TEST(feed_blocked_and_failed) {
     CHECK(e.opens == e.closes);
 }
 
+/* A busy PC: the first samples come 15 s late. The song plays on, no second start stops the reader, and then the sound is there. */
+TEST(feed_late_source) {
+    Fake k = { 0, -1, 3 };
+    k.release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    VisFeed *f = feed_with(&k, 0);
+    bool ok = true;
+    for (int i = 0; i <= 15 * 60; i++) {
+        vis_feed_set_time(f, i / 60.0);
+        if (i % 60 == 0) Sleep(5);
+    }
+    CHECK(vis_feed_info(f).opens == 1 && vis_feed_info(f).restarts == 0);
+    SetEvent(k.release);
+    CHECK(vis_feed_wait(f, 15.0, 2000));
+    for (int i = 15 * 60; i < 17 * 60; i++) vis_feed_set_time(f, i / 60.0);
+    CHECK(vis_feed_wait(f, 17.0, 2000));
+    CHECK(check_window(f, 17.0, -1, &ok) == N && ok);
+    CHECK(vis_feed_info(f).opens == 1);
+    vis_feed_free(f);
+    CHECK(k.opens == k.closes);
+    CloseHandle(k.release);
+}
+
 TEST(feed_random_seeks) {
     Fake k = { 0, -1, 0 };
     VisFeed *f = feed_with(&k, 0.5);
@@ -1003,6 +1026,7 @@ int main(void) {
     RUN(feed_long_source);
     RUN(feed_pause);
     RUN(feed_blocked_and_failed);
+    RUN(feed_late_source);
     RUN(feed_random_seeks);
 
     fx_remove_tree(g_dir);
