@@ -19,7 +19,9 @@ typedef struct Snapshot {
     int n;
     TabState st[MAX_KEPT];
     bool closed[MAX_KEPT];
-    bool active[MAX_KEPT];
+    int active[MAX_KEPT];           /* 1: the tab on the screen of its pane, 2: that of the pane with the focus */
+    int pane[MAX_KEPT];
+    char panes[PANES_TEXT];
 } Snapshot;
 
 static bool loaded;                 /* nothing is written before the last session has been read */
@@ -33,10 +35,10 @@ static LocKind kind_of(const char *s) {
 
 /* ---- writing ---- */
 
-static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int position, bool active) {
+static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int position, int active, int pane) {
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "INSERT INTO session_tabs (list, position, active, hist_pos, sort, sort_desc, view_mode, view_widths) "
-                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "INSERT INTO session_tabs (list, position, active, hist_pos, sort, sort_desc, view_mode, view_widths, pane) "
+                               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, list, -1, SQLITE_STATIC);
     sqlite3_bind_int(st, 2, position);
@@ -48,6 +50,7 @@ static bool insert_tab(sqlite3 *db, const TabState *s, const char *list, int pos
     char widths[96];
     cols_widths_write(widths, sizeof widths, s->col_w, COL_COUNT);
     sqlite3_bind_text(st, 8, widths, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 9, pane);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     if (!ok) return false;
@@ -91,16 +94,21 @@ static bool save_job(sqlite3 *db, void *ctx) {
     for (int i = 0; i < s->n; i++) {
         if (!s->st[i].count) continue;
         bool c = s->closed[i];
-        if (!insert_tab(db, &s->st[i], c ? "closed" : "open", c ? closed_pos++ : open_pos++, s->active[i])) return false;
+        if (!insert_tab(db, &s->st[i], c ? "closed" : "open", c ? closed_pos++ : open_pos++, s->active[i], s->pane[i])) return false;
     }
-    return true;
+    sqlite3_stmt *st;
+    if (sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO session_layout (id, panes) VALUES (1, ?)", -1, &st, NULL) != SQLITE_OK) return false;
+    sqlite3_bind_text(st, 1, s->panes, -1, SQLITE_STATIC);
+    bool ok = sqlite3_step(st) == SQLITE_DONE;
+    sqlite3_finalize(st);
+    return ok;
 }
 
 typedef struct MoveTab { const char *token; TabState state; } MoveTab;
 
 static bool stage_job(sqlite3 *db, void *ctx) {
     MoveTab *move = ctx;
-    if (!insert_tab(db, &move->state, "closed", -1, false)) return false;
+    if (!insert_tab(db, &move->state, "closed", -1, 0, 0)) return false;
     sqlite3_int64 id = sqlite3_last_insert_rowid(db);
     sqlite3_stmt *st;
     if (sqlite3_prepare_v2(db, "UPDATE session_tabs SET move_token = ?, move_started = ? WHERE id = ?",
@@ -186,11 +194,15 @@ int session_saved_closed(void) {
 static uint64_t signature(void) {
     uint64_t h = 1469598103934665603ull;
 #define MIX(x) (h = (h ^ (uint64_t)(x)) * 1099511628211ull)
+    char panes[PANES_TEXT];
+    panes_write(&app.panes, panes, sizeof panes);
+    for (const char *p = panes; *p; p++) MIX(*p);
+    for (int p = 0; p < PANES_MAX; p++) MIX(app.pane_open[p]);
     MIX(app.tab_count); MIX(app.active); MIX(app.closed_count); MIX(app.restore_session);
     for (int i = 0; i < app.tab_count; i++) {
         const Tab *t = app.tabs[i];
         MIX(t->uid); MIX(t->nav); MIX(t->pos); MIX(t->hist_count); MIX(t->sort); MIX(t->desc); MIX(t->mode);
-        MIX(t->continue_watching); MIX(t->last_watched);
+        MIX(t->pane); MIX(t->continue_watching); MIX(t->last_watched);
         for (int c = 0; c < COL_COUNT; c++) MIX(t->col_w[c]);
     }
     for (int i = 0; i < app.closed_count; i++) { MIX(app.closed[i].count); MIX(app.closed[i].pos); }
@@ -210,7 +222,8 @@ void session_save(bool now) {
     if (!s) return;
     for (int i = 0; i < app.tab_count && s->n < MAX_KEPT; i++) {
         tab_capture(app.tabs[i], &s->st[s->n]);
-        s->active[s->n] = i == app.active;
+        s->active[s->n] = i == app.active ? 2 : app_tab_shown(app.tabs[i]);
+        s->pane[s->n] = app.tabs[i]->pane;
         s->n++;
     }
     for (int i = 0; i < app.closed_count && s->n < MAX_KEPT; i++) {
@@ -218,6 +231,7 @@ void session_save(bool now) {
         s->closed[s->n] = true;
         s->n++;
     }
+    panes_write(&app.panes, s->panes, sizeof s->panes);
     last_sig = sig;
     last_at = bare_time();
     db_post(save_job, s, snapshot_free);
@@ -228,6 +242,9 @@ void session_save(bool now) {
 typedef struct Loaded {
     TabState open[MAX_TABS];
     int open_n, active;
+    int pane[MAX_TABS];
+    bool shown[MAX_TABS];
+    PaneLayout panes;
     TabState closed[MAX_CLOSED];
     int closed_n;
 } Loaded;
@@ -303,9 +320,10 @@ Tab *session_take_tab(const char *token) {
 static bool load_job(sqlite3 *db, void *ctx) {
     Loaded *L_ = ctx;
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT id, list, active, hist_pos, sort, sort_desc, view_mode, view_widths FROM session_tabs "
+    if (sqlite3_prepare_v2(db, "SELECT id, list, active, hist_pos, sort, sort_desc, view_mode, view_widths, pane FROM session_tabs "
                                "WHERE move_token IS NULL ORDER BY list, position", -1, &st, NULL) != SQLITE_OK)
         return false;
+    bool focus = false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         bool closed = !strcmp((const char *)sqlite3_column_text(st, 1), "closed");
         TabState *s = closed ? (L_->closed_n < MAX_CLOSED ? &L_->closed[L_->closed_n] : NULL)
@@ -315,17 +333,24 @@ static bool load_job(sqlite3 *db, void *ctx) {
         if (!s->count) continue;
         if (closed) L_->closed_n++;
         else {
-            if (sqlite3_column_int(st, 2)) L_->active = L_->open_n;
+            int active = sqlite3_column_int(st, 2);
+            if (active == 2 || (active && !focus)) L_->active = L_->open_n;   /* an older session has one tab with 1 */
+            focus |= active == 2;
+            L_->shown[L_->open_n] = active != 0;
+            L_->pane[L_->open_n] = sqlite3_column_int(st, 8);
             L_->open_n++;
         }
     }
+    sqlite3_finalize(st);
+    if (sqlite3_prepare_v2(db, "SELECT panes FROM session_layout", -1, &st, NULL) != SQLITE_OK) return true;
+    if (sqlite3_step(st) == SQLITE_ROW) panes_read(&L_->panes, (const char *)sqlite3_column_text(st, 0));
     sqlite3_finalize(st);
     return true;
 }
 
 int session_load(void) {
     Loaded *l = calloc(1, sizeof *l);
-    int opened = 0;
+    int opened = 0, front = 0;
     if (l && db_call(load_job, l)) {
         for (int i = 0; i < l->closed_n; i++) {          /* oldest first, so Ctrl+Shift+T takes the newest */
             if (app.closed_count == MAX_CLOSED) break;
@@ -335,9 +360,16 @@ int session_load(void) {
         for (int i = 0; app.restore_session && i < l->open_n && app.tab_count < MAX_TABS; i++) {
             Tab *t = tab_restore_asleep(&l->open[i]);    /* the tab on the screen wakes in active_tab */
             if (!t) continue;
-            if (i == l->active) app.active = app.tab_count;
+            t->pane = panes_has(&l->panes, l->pane[i]) ? l->pane[i] : -1;
+            if (i == l->active) front = app.tab_count;
+            if (l->shown[i] && t->pane >= 0) app.pane_open[t->pane] = t->uid;
             app.tabs[app.tab_count++] = t;
             opened++;
+        }
+        if (opened) {
+            app.panes = l->panes;
+            app_panes_settle();         /* a pane without tabs closes, and a tab without a pane goes to the first one */
+            app_activate(front);
         }
     }
     if (l) {

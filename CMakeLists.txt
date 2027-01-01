@@ -356,6 +356,7 @@ set(conqueror_ui_sources
     src/ui_dnd.c
     src/ui_edges.c
     src/ui_tabdock.c
+    src/ui_panes.c
     src/ui_nav.c
     src/ui_rename.c
     src/ui_arc.c

@@ -346,7 +346,7 @@ static bool take_asked(void) {
         Tab *c = k < 0 ? active_tab() : app.tabs[k];
         if (!c || c->kind != LOC_DIR || !c->path || plat_path_cmp(c->path, folder) != 0) continue;
         t = c;
-        if (k >= 0) { app.active = k; app.pane = 0; app_show_files(); }
+        if (k >= 0) { app_activate(k); app_show_files(); }
     }
     if (t && name[0]) {
         char u[NAME_MAX_U8];

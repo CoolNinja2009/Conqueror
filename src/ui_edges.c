@@ -11,7 +11,7 @@
 
 typedef struct EdgeDef {
     const char *key;      /* the settings key */
-    float def, min, max;  /* pixels (UI_EDGE_SPLIT: a share of the row) */
+    float def, min, max;  /* pixels */
     float frac;           /* the most of the window's width that the panel can take */
     float side;           /* +1: the edge is at the panel's right; -1: at its left */
 } EdgeDef;
@@ -21,14 +21,13 @@ static const EdgeDef defs[UI_EDGE_COUNT] = {
     [UI_EDGE_PREVIEW]    = { "edges.preview",    300, 240, 720, 0.45f, -1 },
     [UI_EDGE_CODER_FIND] = { "edges.coder_find", 320, 240, 640, 0.45f, +1 },
     [UI_EDGE_VEDIT]      = { "edges.vedit",      280, 240, 520, 0.40f, -1 },
-    [UI_EDGE_SPLIT]      = { "edges.split",      0.5f, 0.2f, 0.8f, 1, +1 },
 };
 
 static struct {
     bool loaded;
     float saved[UI_EDGE_COUNT];    /* from the settings: 0 = the default */
     float now[UI_EDGE_COUNT];      /* while a drag goes on; else the same as saved */
-    BareRect rect[UI_EDGE_COUNT];  /* the panel this frame (UI_EDGE_SPLIT: the row of the two panes) */
+    BareRect rect[UI_EDGE_COUNT];  /* the panel this frame */
     float gap[UI_EDGE_COUNT];
     bool seen[UI_EDGE_COUNT];
     double hover_since[UI_EDGE_COUNT];
@@ -56,7 +55,7 @@ static void load(void) {
 static float clamp_w(UiEdge e, float w) {
     const EdgeDef *d = &defs[e];
     float hi = d->max;
-    if (e != UI_EDGE_SPLIT && app.win.x > 0 && app.win.x * d->frac < hi) hi = app.win.x * d->frac;
+    if (app.win.x > 0 && app.win.x * d->frac < hi) hi = app.win.x * d->frac;
     if (hi < d->min) hi = d->min;
     return w < d->min ? d->min : w > hi ? hi : w;
 }
@@ -121,7 +120,6 @@ static float side_of(UiEdge e) { return e == UI_EDGE_SIDEBAR && L.part[TP_SIDEBA
 static float edge_x(UiEdge e) {
     BareRect r = E.rect[e];
     float g = E.gap[e] / 2;
-    if (e == UI_EDGE_SPLIT) return r.x + (r.w - E.gap[e]) * ui_edge_w(e) + g;
     return side_of(e) > 0 ? r.x + r.w + g : r.x - g;
 }
 
@@ -148,14 +146,12 @@ static void grip(UiEdge e) {
             E.now[e] = 0;
             save(e);
         } else if (s.pressed) {
-            float span = e == UI_EDGE_SPLIT ? r.w - E.gap[e] : 1;
             if (!dragging) {
                 E.drag = (int)e;
                 E.drag_x = m.x;
-                E.drag_w = ui_edge_w(e) * span;
+                E.drag_w = ui_edge_w(e);
             }
             float w = E.drag_w + (m.x - E.drag_x) * side_of(e);
-            if (e == UI_EDGE_SPLIT) w = span > 0 ? w / span : 0.5f;
             w = clamp_w(e, w);
             if (w != ui_edge_w(e)) E.now[e] = w;
         } else if (dragging) {

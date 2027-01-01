@@ -51,7 +51,7 @@ typedef struct SaveCtx { const char *name; const WsLayout *l; } SaveCtx;
 static bool insert_tab(sqlite3 *db, const char *name, int position, const WsTab *t) {
     sqlite3_stmt *st;
     if (sqlite3_prepare_v2(db, "INSERT INTO workspace_tabs (workspace, position, kind, path, sort, sort_desc, view_mode, "
-                               "view_widths) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+                               "view_widths, pane, is_open) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return false;
     char *path = t->kind == WS_DIR && t->path ? u8_dup_w(t->path) : NULL;
     char widths[160];
@@ -65,6 +65,8 @@ static bool insert_tab(sqlite3 *db, const char *name, int position, const WsTab 
     sqlite3_bind_int(st, 6, t->desc);
     sqlite3_bind_int(st, 7, t->mode);
     sqlite3_bind_text(st, 8, widths, -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(st, 9, t->pane);
+    sqlite3_bind_int(st, 10, t->open);
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     free(path);
@@ -91,23 +93,21 @@ static bool save_job(sqlite3 *db, void *ctx) {
     sqlite3_finalize(st);
     if (!exec_name(db, "DELETE FROM workspace_tabs WHERE workspace = ?", c->name)) return false;
     if (!exec_name(db, "DELETE FROM workspaces WHERE name = ?", c->name)) return false;
-    if (sqlite3_prepare_v2(db, "INSERT INTO workspaces (name, active, split, pane, sidebar, preview, sidebar_w, preview_w, "
-                               "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
+    if (sqlite3_prepare_v2(db, "INSERT INTO workspaces (name, active, panes, sidebar, preview, sidebar_w, preview_w, "
+                               "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, c->name, -1, SQLITE_STATIC);
     sqlite3_bind_int(st, 2, l->active);
-    sqlite3_bind_int(st, 3, l->split);
-    sqlite3_bind_int(st, 4, l->pane);
-    sqlite3_bind_int(st, 5, l->sidebar);
-    sqlite3_bind_int(st, 6, l->preview);
-    sqlite3_bind_double(st, 7, l->sidebar_w);
-    sqlite3_bind_double(st, 8, l->preview_w);
-    sqlite3_bind_int64(st, 9, created);
-    sqlite3_bind_int64(st, 10, db_now());
+    sqlite3_bind_text(st, 3, l->panes, -1, SQLITE_STATIC);
+    sqlite3_bind_int(st, 4, l->sidebar);
+    sqlite3_bind_int(st, 5, l->preview);
+    sqlite3_bind_double(st, 6, l->sidebar_w);
+    sqlite3_bind_double(st, 7, l->preview_w);
+    sqlite3_bind_int64(st, 8, created);
+    sqlite3_bind_int64(st, 9, db_now());
     bool ok = sqlite3_step(st) == SQLITE_DONE;
     sqlite3_finalize(st);
     for (int i = 0; ok && i < l->ntabs && i < WS_MAX_TABS; i++) ok = insert_tab(db, c->name, i, &l->tabs[i]);
-    if (ok && l->split) ok = insert_tab(db, c->name, -1, &l->pane2);
     return ok;
 }
 
@@ -125,7 +125,9 @@ static bool load_job(sqlite3 *db, void *ctx) {
     LoadCtx *c = ctx;
     WsLayout *l = c->l;
     sqlite3_stmt *st;
-    if (sqlite3_prepare_v2(db, "SELECT name, active, split, pane, sidebar, preview, sidebar_w, preview_w FROM workspaces "
+    bool split = false;             /* a workspace of an older version: two panes, and the second one is the tab at position -1 */
+    int old_pane = 0;
+    if (sqlite3_prepare_v2(db, "SELECT name, active, split, pane, sidebar, preview, sidebar_w, preview_w, panes FROM workspaces "
                                "WHERE name = ?", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, c->name, -1, SQLITE_STATIC);
@@ -133,8 +135,10 @@ static bool load_job(sqlite3 *db, void *ctx) {
         c->found = true;
         if (c->name_out) snprintf(c->name_out, WS_NAME_MAX, "%s", (const char *)sqlite3_column_text(st, 0));
         l->active = sqlite3_column_int(st, 1);
-        l->split = sqlite3_column_int(st, 2) != 0;
-        l->pane = sqlite3_column_int(st, 3);
+        split = sqlite3_column_int(st, 2) != 0;
+        old_pane = sqlite3_column_int(st, 3);
+        const char *panes = (const char *)sqlite3_column_text(st, 8);
+        snprintf(l->panes, sizeof l->panes, "%s", panes ? panes : "");
         l->sidebar = sqlite3_column_int(st, 4) != 0;
         l->preview = sqlite3_column_int(st, 5) != 0;
         l->sidebar_w = (float)sqlite3_column_double(st, 6);
@@ -142,14 +146,15 @@ static bool load_job(sqlite3 *db, void *ctx) {
     }
     sqlite3_finalize(st);
     if (!c->found) return true;
-    if (sqlite3_prepare_v2(db, "SELECT position, kind, path, sort, sort_desc, view_mode, view_widths FROM workspace_tabs "
+    if (sqlite3_prepare_v2(db, "SELECT position, kind, path, sort, sort_desc, view_mode, view_widths, pane, is_open FROM workspace_tabs "
                                "WHERE workspace = ? ORDER BY position", -1, &st, NULL) != SQLITE_OK)
         return false;
     sqlite3_bind_text(st, 1, c->name, -1, SQLITE_STATIC);
-    bool pane2 = false;
+    WsTab second = { 0 };
+    bool has_second = false;
     while (sqlite3_step(st) == SQLITE_ROW) {
         int pos = sqlite3_column_int(st, 0);
-        WsTab *t = pos < 0 ? &l->pane2 : l->ntabs < WS_MAX_TABS ? &l->tabs[l->ntabs] : NULL;
+        WsTab *t = pos < 0 ? &second : l->ntabs < WS_MAX_TABS ? &l->tabs[l->ntabs] : NULL;
         if (!t) continue;
         memset(t, 0, sizeof *t);
         t->kind = kind_of((const char *)sqlite3_column_text(st, 1));
@@ -162,13 +167,21 @@ static bool load_job(sqlite3 *db, void *ctx) {
         t->desc = sqlite3_column_int(st, 4) != 0;
         t->mode = sqlite3_column_int(st, 5);
         widths_read(t, (const char *)sqlite3_column_text(st, 6));
-        if (pos < 0) pane2 = true;
+        t->pane = sqlite3_column_int(st, 7);
+        t->open = sqlite3_column_int(st, 8) != 0;
+        if (pos < 0) has_second = true;
         else l->ntabs++;
     }
     sqlite3_finalize(st);
-    if (!pane2) l->split = false;
     if (l->active < 0 || l->active >= l->ntabs) l->active = 0;
-    if (l->pane != 1 || !l->split) l->pane = 0;
+    if (has_second && split && l->ntabs > 0 && l->ntabs < WS_MAX_TABS) {
+        l->tabs[l->active].open = true;
+        second.pane = 1;
+        second.open = true;
+        if (old_pane == 1) l->active = l->ntabs;
+        l->tabs[l->ntabs++] = second;
+        snprintf(l->panes, sizeof l->panes, "r500(0,1)");
+    } else free(second.path);
     return true;
 }
 
@@ -228,6 +241,4 @@ void ws_layout_free(WsLayout *l) {
         free(l->tabs[i].path);
         l->tabs[i].path = NULL;
     }
-    free(l->pane2.path);
-    l->pane2.path = NULL;
 }

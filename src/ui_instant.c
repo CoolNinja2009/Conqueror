@@ -235,7 +235,6 @@ static bool same(const wchar_t *a, const wchar_t *b, size_t n) {
 static void select_first(const Job *j) {
     Tab *t = NULL;
     for (int i = 0; i < app.tab_count; i++) if (app.tabs[i]->uid == j->tab) t = app.tabs[i];
-    if (app.pane2 && app.pane2->uid == j->tab) t = app.pane2;
     if (!t || t->kind != LOC_DIR || !t->path || tab_searching(t) || !same(t->path, j->items.dest, SIZE_MAX / sizeof *t->path)) return;
     char name[NAME_MAX_U8];
     u8_from_w(name, sizeof name, path_leaf(j->items.to[0]), -1);

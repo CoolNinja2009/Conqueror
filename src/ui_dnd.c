@@ -369,7 +369,7 @@ static void text_drop(const wchar_t *text, bool url, const wchar_t *dir) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path && !plat_path_cmp(app.tabs[i]->path, dir)) {
             tab_reload(app.tabs[i], false);
-            if (i == app.active) tab_select_soon(app.tabs[i], leaf);
+            if (app_tab_shown(app.tabs[i])) tab_select_soon(app.tabs[i], leaf);
         }
 }
 

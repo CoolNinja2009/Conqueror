@@ -2,7 +2,7 @@
  * section 2). No Bare, no Win32.
  *
  * A workspace is a named layout: the open tabs (the location, sort, view and column widths of each), the active tab,
- * the split view with its second pane, and the sidebar and the preview pane. A workspace keeps no Back and Forward
+ * the panes and the tab on the screen in each, and the sidebar and the preview pane. A workspace keeps no Back and Forward
  * history. The UI (ui_workspace.c) makes a WsLayout from the window and opens one.
  *
  * The tables are workspaces and workspace_tabs (migration 15). Each function waits for the database (db_call): call
@@ -12,6 +12,8 @@
 
 #include <stdbool.h>
 #include <wchar.h>
+
+#include "panes.h"
 
 #define WS_NAME_MAX 61              /* 60 characters (UTF-8 bytes) and the NUL */
 #define WS_MAX_TABS 64
@@ -27,14 +29,14 @@ typedef struct WsTab {
     bool desc;
     int mode;                       /* ViewMode */
     float col_w[WS_COLS];           /* 0: the width of a new tab */
+    int pane;                       /* the number of its pane in the layout */
+    bool open;                      /* it is the tab on the screen of its pane */
 } WsTab;
 
 typedef struct WsLayout {
     WsTab tabs[WS_MAX_TABS];
-    int ntabs, active;
-    bool split;
-    WsTab pane2;                    /* the second pane (when split) */
-    int pane;                       /* 0: the active tab has focus, 1: the second pane */
+    int ntabs, active;              /* active: the tab on the screen of the pane with the focus */
+    char panes[PANES_TEXT];         /* the layout (panes_write); "": one pane */
     bool sidebar, preview;
     float sidebar_w, preview_w;     /* 0: the width now */
 } WsLayout;

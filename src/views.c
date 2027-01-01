@@ -280,8 +280,8 @@ void views_content_update(Tab *t) {
 void views_content_set(bool on) {
     if (on == views_content_on()) return;
     db_set_bool("views.content", on);
-    for (int i = 0; i <= app.tab_count; i++) {
-        Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
+    for (int i = 0; i < app.tab_count; i++) {
+        Tab *t = app.tabs[i];
         if (!t || t->kind != LOC_DIR || t->view_from != VIEW_FROM_NONE) continue;
         t->view_fit = FIT_NONE;
         views_content_start(t);
@@ -325,8 +325,8 @@ void views_set_group(Tab *t, GroupBy g) {
  * what it shows. */
 static void refresh_tabs(void) {
     applying = true;
-    for (int i = 0; i <= app.tab_count; i++) {
-        Tab *t = i == app.tab_count ? app.pane2 : app.tabs[i];
+    for (int i = 0; i < app.tab_count; i++) {
+        Tab *t = app.tabs[i];
         wchar_t key[ADDR_MAX];
         if (!t || t->kind != LOC_DIR || !make_key(t->path, key, ADDR_MAX)) continue;
         int from;

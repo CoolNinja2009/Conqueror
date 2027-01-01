@@ -228,7 +228,6 @@ bool ui_settings_action(BareId id, const char *title, const char *help, const ch
 
 static void reload_all(void) {
     for (int i = 0; i < app.tab_count; i++) tab_reload(app.tabs[i], true);
-    if (app.pane2) tab_reload(app.pane2, true);
 }
 
 static bool player_offer_on(void) {

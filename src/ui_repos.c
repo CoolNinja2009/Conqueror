@@ -79,7 +79,7 @@ void ui_repos_home(Tab *t, float w) {
     bool all = H.all_uid == t->uid && H.all_nav == t->nav;
     if (!all && !ui_repos_on()) return;
     ui_git_tick();   /* finds git.exe when no folder was open yet */
-    int pane = ui_pane ? 1 : 0;
+    uint32_t pane = ui_pane;
     bool opened = H.seen[pane].uid != t->uid || H.seen[pane].nav != t->nav;
     H.seen[pane].uid = t->uid;
     H.seen[pane].nav = t->nav;

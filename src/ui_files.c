@@ -36,7 +36,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static BareRect focus_rect[2]; /* where the focused item of each pane was last drawn: a menu from the keys opens there */
+static BareRect focus_rect[PANES_MAX]; /* where the focused item of each pane was last drawn: a menu from the keys opens there */
 /* Thumbnails come in three icon sizes (app.icon_size): Medium, Large and Extra large. TK scales the picture of a
  * tile; the name under it keeps its size. tiles() sets TK each frame. */
 static float TK = 1.0f;
@@ -106,9 +106,9 @@ static double pulse_at;
 
 /* ---- shared ------------------------------------------------------------------------------------ */
 
-/* Both panes of a split can show the same folder: their element IDs differ by pane (pane 0 keeps the plain ones). */
-static BareId PID(const char *n) { return ui_pane ? bare_id_index(n, 0x5A11u) : bare_id(n); }
-static BareId PIDI(const char *n, uint32_t i) { return bare_id_index(n, ui_pane ? i ^ 0x9E3779B1u : i); }
+/* Two panes can show the same folder: their element IDs differ by pane (pane 0 keeps the plain ones). */
+static BareId PID(const char *n) { return ui_pane ? bare_id_index(n, 0x5A10u + ui_pane) : bare_id(n); }
+static BareId PIDI(const char *n, uint32_t i) { return bare_id_index(n, i ^ 0x9E3779B1u * ui_pane); }
 
 static BareId row_id(const char *kind, uint64_t id) { return PIDI(kind, (uint32_t)(id ^ (id >> 32))); }
 
@@ -516,7 +516,7 @@ static void item_box(Tab *t, const FsEntry *e, bool sel, bool show, float x, flo
 
 /* The quick filter button of a column (ui_tags.c): shows on a hovered header, or while the column filters. Its
  * press is noted, so the click that it gets does not also sort. */
-static int qf_press[2] = { -1, -1 };   /* one for each pane */
+static int qf_press[PANES_MAX] = { -1, -1, -1, -1 };   /* one for each pane */
 static void column_filter(Tab *t, int c, bool hovered) {
     if (!ui_tags_column_filters(c)) return;
     bool active = ui_tags_column_active(t, c);
@@ -528,7 +528,7 @@ static void column_filter(Tab *t, int c, bool hovered) {
                .color = active ? L.accent_soft : BARE_CLEAR, .hover = { .color = L.hover }, .animate = L.fast,
                .a11y = { .role = BARE_ROLE_BUTTON, .label = label, .checked = active }) {
         BareState f = bare_this();
-        if (f.pressed || f.clicked) qf_press[ui_pane & 1] = c;
+        if (f.pressed || f.clicked) qf_press[ui_pane] = c;
         if (f.clicked) {
             ui_ctx_place(f.rect.x, f.rect.y + f.rect.h + 2);
             ui_ctx_column(c);
@@ -594,9 +594,9 @@ static void header(Tab *t) {
     static int drag_col = -1;
     static float drag_x, drag_w;
     static uint32_t drag_pane, move_pane;   /* the pane of the drag: the header of the other pane does not end it */
-    if (!app.split && drag_pane != ui_pane) { drag_col = -1; drag_pane = ui_pane; }   /* the second pane closed during its drag */
-    int qf_before = qf_press[ui_pane & 1];
-    qf_press[ui_pane & 1] = -1;
+    if (!panes_has(&app.panes, (int)drag_pane)) { drag_col = -1; drag_pane = ui_pane; }   /* the pane closed during its drag */
+    int qf_before = qf_press[ui_pane];
+    qf_press[ui_pane] = -1;
     bare_row(.id = PID("header"), .width = BARE_GROW, .height = L.compact ? 22.0f : 30.0f, .pad = { 0, 8, 0, 8 }, .align = BARE_CENTER,
              .clip = true, .a11y = { .role = BARE_ROLE_HEADER, .label = "Columns" }) {
         int order[COL_COUNT], nc = col_list(order);
@@ -642,7 +642,7 @@ static void header(Tab *t) {
                                .border_color = all ? L.accent : L.muted, .color = all ? L.accent : BARE_CLEAR,
                                .a11y = { .role = BARE_ROLE_CHECKBOX, .label = "Select all", .checked = all }) {
                         if (bare_this().clicked) {
-                            qf_press[ui_pane & 1] = COL_NAME;   /* the header cell gets this click too: no sort */
+                            qf_press[ui_pane] = COL_NAME;   /* the header cell gets this click too: no sort */
                             if (all) tab_select_none(t);
                             else ui_cmd(UC_SELECT_ALL, t);
                         }
@@ -771,7 +771,7 @@ static wchar_t spring_path[ADDR_MAX];
 /* A row or tile: a drag starts once the pointer moves a little with the button down on it (selecting it first
  * when it isn't), and a folder is somewhere to drop. */
 static void drag_source(Tab *t, const FsEntry *e, int pos, BareState s, BareId id) {
-    if ((s.pressed || s.clicked || s.right_clicked) && app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
+    if ((s.pressed || s.clicked || s.right_clicked) && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
     if (ui_dnd_press(id, (s.pressed || s.right_pressed) && !(band_mine(t) && band.armed), s.rect)) {
         if (!tab_selected(t, e->id)) click_select(t, e, pos);
         if (s.right_pressed) ui_dnd_start_right(t);   /* the drop asks: Move here, Copy here, ... */
@@ -936,7 +936,7 @@ static void detail_row(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .opacity = ui_xfer_is_cut(t, e) ? 0.45f : hidden ? 0.6f : 1.0f, .animate = L.fast,
                 .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
-        if (e->id == t->focus) focus_rect[ui_pane & 1] = s.rect;
+        if (e->id == t->focus) focus_rect[ui_pane] = s.rect;
         if (size_help[0] && item_has_focus(t, e)) ui_sizes_tip(e->id, s, true, size_help);
         if (s.hovered) { band_under = true; band_under_name = !details || bare_mouse().x < s.rect.x + name_w(t); }
         drag_source(t, e, pos, s, rid);
@@ -1238,7 +1238,7 @@ static void band_update(Tab *t, BareState s, int n, int cols, float content_h) {
         band.active = true;
         kb_focus = false;
         app_end_edit();
-        if (app.split && app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
+        if (app.pane != (int)ui_pane) ui_focus_pane((int)ui_pane);
     }
     /* near an edge: scroll that way, faster the further out */
     float top = s.rect.y + ui_list_top + 28, bottom = s.rect.y + s.rect.h - 28 - DOCK_CLEAR * 0.5f, step = 0;
@@ -1637,7 +1637,7 @@ static void tile(Tab *t, int pos, bool *row_clicked) {
                 .hover = { .color = sel ? L.sel_hover : L.hover }, .press = { .scale = L.liquid ? 0.97f : 0 },
                 .opacity = ui_xfer_is_cut(t, e) ? 0.45f : 1.0f, .animate = L.fast, .animate_layout = BARE_INSTANT) {
         BareState s = bare_this();
-        if (e->id == t->focus) focus_rect[ui_pane & 1] = s.rect;
+        if (e->id == t->focus) focus_rect[ui_pane] = s.rect;
         if (s.hovered) band_under = band_under_name = true;
         drag_source(t, e, pos, s, rid);
         int lines = 0;
@@ -2085,7 +2085,7 @@ void ui_files_keys(void) {
     if (bare_key_pressed(BARE_KEY_BACKSPACE)) { tab_back(t); return; }
     if (bare_key_pressed(BARE_KEY_F2)) { ui_ops_rename(t); return; }
     if ((shift && bare_key_pressed(BARE_KEY_F10)) || ui_menu_key()) {   /* at the focused item, or the folder's own */
-        BareRect at = focus_rect[app.pane & 1];
+        BareRect at = focus_rect[app.pane];
         if (t->sel.count) {
             if (at.w > 0) ui_ctx_place(at.x + 32, at.y + at.h - 4);
             ui_ctx_selection();

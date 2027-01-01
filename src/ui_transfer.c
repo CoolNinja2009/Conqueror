@@ -82,7 +82,6 @@ static void retag_update(void) {
     if (!retagged) return;
     retagged = false;
     for (int i = 0; i < app.tab_count; i++) retag_list(app.tabs[i]);
-    retag_list(app.pane2);
 }
 
 /* A rule must not take an item that Undo puts back into its folder. */

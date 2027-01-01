@@ -69,7 +69,7 @@ const char *picker_title(void) { return picker.title; }
 int picker_result(void) { return picker.result; }
 
 void picker_start(void) {
-    app.split = false;
+    app_split(false);
     app.sidebar = true;
     app_new_tab(picker.dir[0] ? LOC_DIR : LOC_HOME, picker.dir, true);
 }

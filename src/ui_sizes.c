@@ -122,7 +122,6 @@ void ui_sizes_watch(const Tab *t, const wchar_t *dir) {
 void ui_sizes_after_ops(void) {
     for (int i = 0; i < app.tab_count; i++)
         if (app.tabs[i] && app.tabs[i]->kind == LOC_DIR && app.tabs[i]->path) sizes_invalidate_path(app.tabs[i]->path);
-    if (app.pane2 && app.pane2->kind == LOC_DIR && app.pane2->path) sizes_invalidate_path(app.pane2->path);
     treecache_invalidate_all_unwatched();
 }
 
