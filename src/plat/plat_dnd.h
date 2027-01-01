@@ -87,6 +87,9 @@ void plat_dnd_end_button(void);
 void plat_dnd_cursor(int *x, int *y);
 /* True while the primary mouse button is down (the left one, or the right one when the buttons are swapped). */
 bool plat_dnd_button_down(void);
+/* True when the user takes the drag to a different window while the pointer is still in the main window: the Windows key or Alt+Tab is
+ * down, a different window has the front, or a window of a different program is at the pointer. */
+bool plat_dnd_elsewhere(void);
 
 /* Tabs between windows. The data of a tab drag: the token under which the source saved the tab, and a drag image
  * with the tab's title (dark: the dark theme). NULL on failure. */
