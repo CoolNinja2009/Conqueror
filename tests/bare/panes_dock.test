@@ -1,0 +1,41 @@
+# Drags tabs to the edges of the file area, to the bar of a pane and into the middle of a pane. Each pane keeps its own folder.
+# env: CONQUEROR_HOLD_TAB=1
+# env: CONQUEROR_APPEARANCE=normal dark
+key shortcut+t
+double-click row "Alpha"
+expect tab "Alpha" selected
+# the right edge: the place shows before the drop
+drag #tab[2] by 860 450
+expect image "The tab goes here"
+expect text "New pane on the right"
+expect #pane[1] absent
+key enter
+expect image "The tab goes here" gone
+expect tab "files" in #pane[0]
+expect tab "Alpha" in #pane[1]
+expect row "inside.txt" in #pane[1]
+expect row "notes.txt" in #pane[0]
+# the only tab of a pane, at an edge of its own pane, makes a copy
+drag #tab[2] by 200 520
+expect text "Copy to the bottom"
+key enter
+expect tab "Alpha" in #pane[1]
+expect tab "Alpha" in #pane[2]
+# Esc stops the drag
+drag #tab[1] by -60 300
+expect image "The tab goes here"
+key escape
+expect image "The tab goes here" gone
+expect #pane[3] absent
+# the middle of another pane: the tab goes there, and its own pane closes
+drag #tab[3] by -370 -100
+expect text "Move to this pane"
+key enter
+expect #pane[2] gone
+expect tab "files" in #pane[0]
+expect tab "Alpha" in #pane[0] selected
+# Ctrl makes a copy
+drag #tab[1] by 690 280
+key ctrl+enter
+expect tab "files" in #pane[0]
+expect tab "files" in #pane[1]

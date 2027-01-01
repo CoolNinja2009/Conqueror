@@ -1,0 +1,44 @@
+# The panes from the keyboard and the command line: open, go to a pane, move the tab, close, and all tabs into one pane.
+key ctrl+backslash
+expect #pane[1]
+# the second pane has the focus
+double-click row "Alpha" in #pane[1]
+expect row "inside.txt" in #pane[1]
+expect row "notes.txt" in #pane[0]
+# Alt+1 goes to the first pane, and the keys act there
+key alt+1
+key ctrl+t
+expect tab "files" count 2
+# F6 goes to the next pane, and Ctrl+W closes its last tab and the pane
+key f6
+key ctrl+w
+expect #pane[1] gone
+expect tab "files" count 2
+# up to four panes
+key alt+shift+right
+key alt+shift+down
+key alt+1
+key alt+shift+up
+expect #pane[3]
+key alt+shift+left
+expect text "You have 4 panes open. Close one first."
+# the pane closes with its tabs, and Ctrl+Shift+T opens one again
+key ctrl+shift+w
+expect #pane[3] gone
+# the tab goes to the other pane
+key ctrl+t
+key ctrl+l
+key ctrl+a
+type ":pane tab"
+key enter
+expect text "You have 4 panes open. Close one first." gone
+expect tab "files" in #pane[2] count 2
+# all tabs into one pane
+key ctrl+l
+key ctrl+a
+type ":split"
+key enter
+expect #pane[0] gone
+expect text "All tabs are in one pane."
+# the two tabs that the pane with the focus had. Tabs of the same place in the other panes closed
+expect tab "files" count 2

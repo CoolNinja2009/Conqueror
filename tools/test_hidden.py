@@ -4,7 +4,8 @@
 
 Without scripts, all of tests/bare/ run. Each run gets a new folder with files (Alpha/inside.txt, Alpha/Nested, Empty, notes.txt,
 second.txt, and the names in lines "# file: name" of the script), a new state folder and its own clipboard. The scripts run at the same time. The guide is docs/notes/testing.md, and the
-commands of a script are in ../Bare/docs/TESTING.md. Pictures of failures go to <build folder>/bare-test.
+commands of a script are in ../Bare/docs/TESTING.md. A line "# then: parts/name.test" starts Conqueror again after the script, without
+a folder and with the same files and state, and runs that script: this is how a test examines a restart. Pictures of failures go to <build folder>/bare-test.
 """
 import glob, os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -43,7 +44,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix='conqueror-hidden-', ignore_cleanup_errors=True) as root:
             folder = os.path.join(root, 'files')
             files(folder)
-            own = env
+            own, then = env, []
             for line in open(script, encoding='utf-8'):
                 if line.startswith('# state: '):             # "name=text": a file in the state folder of this script
                     own = dict(own, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
@@ -56,9 +57,19 @@ def main():
                     own = dict(own, **{name: text})
                 if line.startswith('# file: '):              # one more file for this script
                     open(os.path.join(folder, line[8:].strip()), 'w').close()
-            r = subprocess.run([bare, 'test', app, script, '--timeout', '60', '--', folder], cwd=build, env=own, capture_output=True,
-                               text=True, encoding='utf-8', errors='replace')
-            return r.returncode, r.stdout + r.stderr
+                if line.startswith('# then: '):
+                    then.append(os.path.join(os.path.dirname(script), line[8:].strip()))
+            if then and 'CONQUEROR_STATE_DIR' not in own:
+                own = dict(own, CONQUEROR_STATE_DIR=os.path.join(root, 'state'))
+            text = ''
+            for part, opens in [(script, ['--', folder])] + [(t, []) for t in then]:
+                r = subprocess.run([bare, 'test', app, part, '--timeout', '60'] + opens, cwd=build, env=own, capture_output=True,
+                                   text=True, encoding='utf-8', errors='replace')
+                said = r.stdout + r.stderr
+                text = said if r.returncode or not text else text + said.partition('\n')[2]     # without the line "passed"
+                if r.returncode:
+                    break
+            return r.returncode, text
 
     bad = 0
     with ThreadPoolExecutor(6) as pool:
