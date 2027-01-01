@@ -1,0 +1,227 @@
+/* swarm_gpu.c: the particles of Swarm on the graphics card.
+ *
+ * Each frame:
+ *   1. swarm_clear.glsl makes the grid of the gas empty (96 x 96 x 96 cells).
+ *   2. swarm_move.glsl moves each particle one step. The place and the speed are in two canvases of full floats. Each particle adds itself to its cell.
+ *   3. swarm_gas.glsl makes density and light from the cells. The next step and the clouds read it.
+ *   4. swarm_points.glsl draws the particles, with the light added. swarm_fog.glsl walks through the gas at a quarter of the size.
+ *   5. Six steps down and up make the glow. swarm_final.glsl puts all together. */
+#include <math.h>
+#include <string.h>
+
+#include "swarm.h"
+#include "swarm_shaders.h"
+
+enum { GRID = 96, ROWS = 160, LEVELS = 6 };
+#define WORLD_W (12 * GRID)
+#define WORLD_H (8 * GRID)
+
+static struct {
+    BareShader move, gas, clear, points, fog, down, up, final;
+    BareBuffer grid, sound, words;
+    BareImage pos[2], vel[2], field, blank;
+    BareImage scene, mist, glow[LEVELS], out;
+    int sx, sy, w, h, now, row, nwords;
+    bool failed, fresh;
+    int form, old;
+    float change, rate, row_wait, focus, far, kick_zoom;
+    float skin[4][3];
+    uint32_t frame;
+} S;
+
+/* The colours from bass to treble. They are light: 1 is not the limit. */
+static const float SKIN[SWARM_SKINS][4][3] = {
+    { { 0.85f, 0.05f, 0.02f }, { 1.00f, 0.30f, 0.04f }, { 1.00f, 0.66f, 0.25f }, { 0.55f, 0.75f, 1.00f } },   /* Ember */
+    { { 0.01f, 0.08f, 0.85f }, { 0.00f, 0.42f, 1.00f }, { 0.08f, 0.95f, 0.85f }, { 0.85f, 1.00f, 0.90f } },   /* Deep sea */
+    { { 0.28f, 0.02f, 0.90f }, { 0.90f, 0.05f, 0.55f }, { 1.00f, 0.33f, 0.30f }, { 1.00f, 0.84f, 0.55f } },   /* Orchid */
+    { { 0.00f, 0.30f, 0.22f }, { 0.04f, 0.90f, 0.38f }, { 0.15f, 0.58f, 1.00f }, { 0.75f, 0.45f, 1.00f } },   /* Aurora */
+    { { 0.95f, 0.01f, 0.06f }, { 0.80f, 0.14f, 0.20f }, { 0.35f, 0.62f, 1.00f }, { 0.90f, 0.96f, 1.00f } },   /* Blood and ice */
+    { { 0.50f, 0.34f, 0.22f }, { 0.85f, 0.70f, 0.55f }, { 1.00f, 0.95f, 0.88f }, { 0.70f, 0.85f, 1.00f } },   /* Bone */
+    { { 0.45f, 0.45f, 0.50f }, { 0.70f, 0.70f, 0.75f }, { 0.90f, 0.90f, 0.95f }, { 1.00f, 1.00f, 1.00f } },   /* Cover (without a cover) */
+};
+/* How far the camera is from each form, and its angle. */
+static const float FAR[SWARM_FORMS] = { 5.6f, 5.2f, 5.2f, 4.6f, 5.2f, 4.9f, 5.3f, 5.2f, 5.6f };
+static const float PITCH[SWARM_FORMS] = { 0.16f, 0.52f, 0.30f, 0.35f, 0.10f, 0.50f, 0.05f, 0.05f, 0.02f };
+static const float SWING[SWARM_FORMS] = { 6.3f, 6.3f, 0.45f, 6.3f, 0.55f, 6.3f, 6.3f, 0.55f, 0.28f };   /* a flat form stays in front */
+
+static float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
+
+static void drop(BareImage *i) { if (*i) bare_image_free(*i); *i = 0; }
+
+static bool make(const SwarmIn *in) {
+    if (!S.final) {
+        S.move = bare_shader(&swarm_move_shader), S.gas = bare_shader(&swarm_gas_shader), S.clear = bare_shader(&swarm_clear_shader);
+        S.points = bare_shader(&swarm_points_shader), S.fog = bare_shader(&swarm_fog_shader);
+        S.down = bare_shader(&swarm_down_shader), S.up = bare_shader(&swarm_up_shader), S.final = bare_shader(&swarm_final_shader);
+        S.grid = bare_buffer(GRID * GRID * GRID * 8, NULL);
+        S.sound = bare_buffer((128 + ROWS * 64) * 4, NULL);
+        S.words = bare_buffer(SWARM_WORDS * 16, NULL);
+        S.field = bare_canvas(.width = WORLD_W, .height = WORLD_H, .format = BARE_RGBA16F, .storage = true);
+        static const uint8_t grey[16] = { 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255 };
+        S.blank = bare_image_from_pixels(2, 2, grey);
+        S.form = S.old = in->form, S.change = 1, S.far = FAR[in->form], S.focus = S.far;
+        memcpy(S.skin, SKIN[clampf((float)in->skin, 0, SWARM_SKINS - 1) > 0 ? in->skin : 0], sizeof S.skin);
+    }
+    if (!S.move || !S.gas || !S.clear || !S.points || !S.fog || !S.down || !S.up || !S.final || !S.grid || !S.sound || !S.words || !S.field || !S.blank) return false;
+    if (S.sx != in->side_x || S.sy != in->side_y) {
+        for (int i = 0; i < 2; i++) {
+            drop(&S.pos[i]), drop(&S.vel[i]);
+            S.pos[i] = bare_canvas(.width = in->side_x, .height = in->side_y, .format = BARE_RGBA32F, .nearest = true, .storage = true);
+            S.vel[i] = bare_canvas(.width = in->side_x, .height = in->side_y, .format = BARE_RGBA32F, .nearest = true, .storage = true);
+            if (!S.pos[i] || !S.vel[i]) return false;
+        }
+        S.sx = in->side_x, S.sy = in->side_y, S.fresh = true;
+    }
+    if (S.w != in->w || S.h != in->h) {
+        drop(&S.scene), drop(&S.mist), drop(&S.out);
+        S.scene = bare_canvas(.width = in->w, .height = in->h, .format = BARE_RGBA16F);
+        S.mist = bare_canvas(.width = (in->w + 3) / 4, .height = (in->h + 3) / 4, .format = BARE_RGBA16F);
+        S.out = bare_canvas(.width = in->w, .height = in->h);
+        bool ok = S.scene && S.mist && S.out;
+        for (int i = 0, w = in->w, h = in->h; i < LEVELS; i++) {
+            w = w > 3 ? (w + 1) / 2 : w, h = h > 3 ? (h + 1) / 2 : h;
+            drop(&S.glow[i]);
+            S.glow[i] = bare_canvas(.width = w, .height = h, .format = BARE_RGBA16F);
+            ok = ok && S.glow[i];
+        }
+        if (!ok) return false;
+        S.w = in->w, S.h = in->h;
+    }
+    return true;
+}
+
+void swarm_gpu_free(void) {
+    for (int i = 0; i < 2; i++) drop(&S.pos[i]), drop(&S.vel[i]);
+    for (int i = 0; i < LEVELS; i++) drop(&S.glow[i]);
+    drop(&S.field), drop(&S.blank), drop(&S.scene), drop(&S.mist), drop(&S.out);
+    BareShader all[] = { S.move, S.gas, S.clear, S.points, S.fog, S.down, S.up, S.final };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (all[i]) bare_shader_free(all[i]);
+    if (S.grid) bare_buffer_free(S.grid);
+    if (S.sound) bare_buffer_free(S.sound);
+    if (S.words) bare_buffer_free(S.words);
+    memset(&S, 0, sizeof S);
+}
+
+/* The sound in the buffer: the levels now, and a row of the past 24 times a second. */
+static void send_sound(const SwarmIn *in) {
+    float now[128];
+    memcpy(now, in->level, 64 * sizeof(float));
+    memcpy(now + 64, in->peak, 64 * sizeof(float));
+    bare_buffer_update(S.sound, 0, now, sizeof now);
+    S.row_wait += in->dt;
+    while (S.row_wait > 1 / 24.0f) {
+        S.row_wait = S.row_wait > 0.2f ? 0 : S.row_wait - 1 / 24.0f;
+        S.row = (S.row + 1) % ROWS;
+        bare_buffer_update(S.sound, (128 + S.row * 64) * 4, in->level, 64 * 4);
+    }
+    bare_buffer_update(S.sound, (128 + S.row * 64) * 4, in->level, 64 * 4);
+}
+
+BareImage swarm_gpu_frame(const SwarmIn *in) {
+    if (S.failed) return 0;
+    if (!make(in)) { swarm_gpu_free(); S.failed = true; return 0; }
+    S.frame++;
+    float dt = clampf(in->dt, 0, 1 / 30.0f), count = (float)S.sx * (float)S.sy, part = 1048576.0f / count, t = (float)fmod(in->time, 4096);
+    if (in->words) {
+        S.nwords = in->nwords;
+        if (S.nwords > 0) bare_buffer_update(S.words, 0, in->words, S.nwords * 16);
+    }
+    if (in->form != S.form) S.old = S.form, S.form = in->form, S.change = 0;
+    if (in->again) S.old = FORM_GALAXY, S.change = 0;
+    if (S.change == 0) S.rate = in->fast ? 1 / 1.1f : 1 / 3.0f;
+    S.change = fminf(S.change + dt * S.rate, 1);
+    send_sound(in);
+
+    /* The camera. */
+    float smooth = 1 - expf(-dt * 1.6f), swing = SWING[S.form];
+    S.far += (FAR[S.form] * (1 - 0.14f * in->hole) - S.far) * smooth;
+    S.kick_zoom += (in->kick - S.kick_zoom) * (1 - expf(-dt * 22));
+    float auto_yaw = swing > 6 ? t * 0.11f : swing * sinf(t * 0.17f);
+    static float yaw, pitch;
+    if (S.fresh) yaw = auto_yaw, pitch = PITCH[S.form];
+    float dy = remainderf(auto_yaw - yaw, 6.2831853f);
+    yaw += dy * smooth;
+    pitch += (PITCH[S.form] + 0.10f * sinf(t * 0.13f) - pitch) * smooth;
+    float ya = yaw + in->yaw, pi = clampf(pitch + in->pitch, -1.5f, 1.5f);
+    float aspect = (float)S.w / (float)S.h, fit = aspect < 1.25f ? 1.25f / aspect : 1;
+    float far = S.far * in->far * fit * (1 - 0.035f * S.kick_zoom) * (1 + 0.10f * in->force * expf(-in->since * 2.0f));
+    float shake = in->force * expf(-in->since * 3.2f) * 0.05f;
+    float back[3] = { cosf(pi) * sinf(ya), sinf(pi), cosf(pi) * cosf(ya) }, right[3] = { cosf(ya), 0, -sinf(ya) };
+    float up[3] = { back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0] };
+    float eye[3];
+    for (int i = 0; i < 3; i++) eye[i] = back[i] * far + right[i] * shake * sinf(t * 61) + up[i] * shake * cosf(t * 53);
+    float lens = 2.05f;
+
+    /* 1. to 3. the movement and the gas */
+    static const float sun0[3] = { 0.48f, 0.72f, 0.50f };
+    float ray[3], mouse_force = in->pull;
+    for (int i = 0; i < 3; i++) ray[i] = right[i] * in->mouse_x * aspect + up[i] * in->mouse_y - back[i] * lens;
+    float rl = sqrtf(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
+    float gas_one = 0.02f * part;
+    const float mv[7][4] = {
+        { (float)S.sx, (float)S.sy, dt, t }, { (float)S.old, (float)S.form, S.change, in->seed }, { in->bass, in->kick, in->beat, in->loud },
+        { in->hole, in->since, in->force, 0 }, { eye[0], eye[1], eye[2], mouse_force }, { ray[0] / rl, ray[1] / rl, ray[2] / rl, (float)S.row },
+        { (float)S.nwords, in->treble, S.fresh ? 1.0f : 0.0f, 0 } };
+    const float gp[4] = { sun0[0], sun0[1], sun0[2], gas_one };
+    BareImage cover = in->cover ? in->cover : S.blank;
+    int from = S.now, to = S.now ^ 1;
+    if (dt > 0 || S.fresh) {
+        bare_compute(.shader = S.clear, .rw_buffers = { S.grid }, .groups = { GRID * GRID * GRID * 2 / 256, 1, 1 });
+        bare_compute(.shader = S.move, .inputs = { S.pos[from], S.vel[from], S.field, cover }, .buffers = { S.sound, S.words },
+                     .outputs = { S.pos[to], S.vel[to] }, .rw_buffers = { S.grid }, BARE_PARAMS(mv));
+        bare_compute(.shader = S.gas, .buffers = { S.grid }, .outputs = { S.field }, BARE_PARAMS(gp));
+        S.now = to;
+        S.fresh = false;
+    }
+
+    /* 4. the picture */
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 3; k++) {
+            float want = in->skin == SWARM_SKINS - 1 && in->cover_colours ? in->cover_colours[i][k] : SKIN[in->skin][i][k];
+            S.skin[i][k] += (want - S.skin[i][k]) * (1 - expf(-in->dt * 1.8f));
+        }
+    float quiet = 1 - in->loud, focus = far - 0.55f - 0.25f * sinf(t * 0.21f);
+    S.focus += (focus - S.focus) * (1 - expf(-dt * 3));
+    float from_cover = S.form == FORM_COVER && in->cover ? S.change : S.old == FORM_COVER && in->cover ? 1 - S.change : 0;
+    float dark = 1 - 0.55f * in->hole;
+    const float pt[10][4] = {
+        { right[0], right[1], right[2], eye[0] }, { up[0], up[1], up[2], eye[1] }, { back[0], back[1], back[2], eye[2] },
+        { (float)S.w, (float)S.h, lens, (float)S.sx },
+        { S.focus, 0.010f + 0.022f * quiet * quiet * (1 - in->hole), fminf(1 / 50.0f, 0.02f), 0.060f * part },
+        { S.skin[0][0], S.skin[0][1], S.skin[0][2], from_cover * (1 - in->hole) },
+        { S.skin[1][0], S.skin[1][1], S.skin[1][2], dark * (0.85f + 0.35f * in->loud) },
+        { S.skin[2][0], S.skin[2][1], S.skin[2][2], (1.5f + 5.0f * in->bass * in->bass + 4.0f * in->kick) * dark },
+        { S.skin[3][0], S.skin[3][1], S.skin[3][2], 1.5f * dark },
+        { 0.0052f * powf(part, 0.35f), in->hole, 0, 0 } };
+    bare_draw(.target = S.scene, .shader = S.points, .inputs = { S.pos[S.now], S.vel[S.now], cover }, .vertex_count = 4, .strip = true,
+              .instance_count = S.sx * S.sy, .blend = BARE_BLEND_ADD, .clear = true, .clear_color = { 0, 0, 0, 1 }, BARE_PARAMS(pt));
+    const float fg[7][4] = {
+        { right[0], right[1], right[2], eye[0] }, { up[0], up[1], up[2], eye[1] }, { back[0], back[1], back[2], eye[2] },
+        { aspect, lens, (float)(S.frame & 1023), 0.030f },
+        { S.skin[0][0], S.skin[0][1], S.skin[0][2], 0 }, { S.skin[1][0], S.skin[1][1], S.skin[1][2], dark * dark * dark }, { S.skin[2][0], S.skin[2][1], S.skin[2][2], pt[7][3] } };
+    bare_pass(.target = S.mist, .shader = S.fog, .inputs = { S.field, bare_blue_noise() }, BARE_PARAMS(fg));
+
+    /* 5. the glow and the last step */
+    BareImage src = S.scene;
+    int w = S.w, h = S.h;
+    for (int i = 0; i < LEVELS; i++) {
+        const float k[4] = { 1.0f / (float)w, 1.0f / (float)h, i == 0 ? 1.0f : 0.0f };
+        bare_pass(.target = S.glow[i], .shader = S.down, .inputs = { src }, BARE_PARAMS(k));
+        src = S.glow[i];
+        w = w > 3 ? (w + 1) / 2 : w, h = h > 3 ? (h + 1) / 2 : h;
+    }
+    for (int i = LEVELS - 1; i > 0; i--) {
+        BareVec2 s = bare_image_size(S.glow[i]);
+        const float k[4] = { 1.0f / s.x, 1.0f / s.y, 0.85f };
+        bare_pass(.target = S.glow[i - 1], .shader = S.up, .inputs = { S.glow[i] }, .blend = BARE_BLEND_ADD, BARE_PARAMS(k));
+    }
+    uint32_t n = S.frame * 2654435761u;
+    float flash = in->force * expf(-in->since * 5.0f);
+    const float fin[4][4] = {
+        { (float)S.w, (float)S.h, 0.13f + 0.10f * flash, 1.15f * (1 + 1.1f * flash) },
+        { S.skin[0][0] * 0.006f + 0.0012f, S.skin[0][1] * 0.006f + 0.0012f, S.skin[0][2] * 0.006f + 0.0020f, 0.010f + 0.05f * flash },
+        { 0.5f, 0.5f, in->since * 0.95f, in->force * expf(-in->since * 2.2f) },
+        { (float)(n & 63u), (float)(n >> 6 & 63u) } };
+    bare_pass(.target = S.out, .shader = S.final, .inputs = { S.scene, S.glow[0], S.mist, bare_blue_noise(), S.glow[LEVELS - 1] }, BARE_PARAMS(fin));
+    return S.out;
+}

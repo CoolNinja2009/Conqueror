@@ -1,0 +1,254 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "swarm_common.glsl"
+// swarm_move.glsl: one step of all particles. Each one has an "ear" (a frequency), a place in the form, and a character: 76% build the form, 18% are
+// loose around it, 6% are free dust. The forces: a spring to the form, a flow without sources, the pressure of the gas, the hits of the song, the black
+// hole before a drop, the shock wave after it, and the mouse.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D u_pos;      // place, how bright its sound is
+layout(set = 0, binding = 1) uniform sampler2D u_vel;      // speed, light from the sun and the core (packed)
+layout(set = 0, binding = 2) uniform sampler2D u_gas;      // the density, the light of the sun, the light of the core, the glow
+layout(set = 0, binding = 3) uniform sampler2D u_cover;
+layout(std430, set = 0, binding = 4) readonly buffer Sound { float sound[]; };   // 64 levels, 64 peaks, then 160 rows of 64 levels of the past
+layout(std430, set = 0, binding = 5) readonly buffer Words { vec4 words[]; };    // points of the name of the song
+layout(set = 1, binding = 0, rgba32f) uniform writeonly image2D o_pos;
+layout(set = 1, binding = 1, rgba32f) uniform writeonly image2D o_vel;
+layout(std430, set = 1, binding = 2) buffer Grid { uint grid[]; };   // particles and glow for each cell
+layout(set = 2, binding = 0) uniform Params {
+    vec4 size;      // particles on each side (x, y), dt, time
+    vec4 form;      // the form before, the form now, the change from 0 to 1, a seed
+    vec4 hits;      // bass, kick, beat, level
+    vec4 drop;      // the black hole (0 to 1), seconds since the explosion, its force, the number of beats
+    vec4 mouse;     // a point on the line of the mouse, its force
+    vec4 mouse_way; // the direction of the line, the row of the sound now
+    vec4 extra;     // points in words, treble, 1: put all particles into the form, the time of the song
+};
+const int ROWS = 160;
+
+float level(float band) { float b = clamp(band, 0.0, 63.0); int i = int(b); return mix(sound[i], sound[min(i + 1, 63)], b - float(i)); }
+float past(float band, float age) {    // age 0 to 1
+    float b = clamp(band, 0.0, 63.0), r = clamp(age, 0.0, 1.0) * float(ROWS - 2);
+    int i = int(b), j = min(i + 1, 63), now = int(mouse_way.w), r0 = (now - int(r) + 2 * ROWS) % ROWS, r1 = (r0 - 1 + ROWS) % ROWS;
+    return mix(mix(sound[128 + r0 * 64 + i], sound[128 + r0 * 64 + j], b - float(i)), mix(sound[128 + r1 * 64 + i], sound[128 + r1 * 64 + j], b - float(i)), fract(r));
+}
+mat2 turn(float a) { float c = cos(a), s = sin(a); return mat2(c, s, -s, c); }
+vec3 sphere(float u, float v) { float z = 1.0 - 2.0 * u, r = sqrt(max(1.0 - z * z, 0.0)), a = 2.0 * PI * v; return vec3(r * cos(a), z, r * sin(a)); }
+
+vec3 knot(float s) { float a = s * 2.0 * PI; float r = 1.15 + 0.48 * cos(3.0 * a); return vec3(r * cos(2.0 * a), 0.62 * sin(3.0 * a), r * sin(2.0 * a)); }
+
+// The place of a particle in a form. a, b, c: three random values of the particle. ear: 0 to 1.
+vec3 place(int which, uint id, float a, float b, float c, out float ear) {
+    float t = size.w, bass = hits.x, kick = hits.y;
+    ear = c;
+    if (which == 0) {                                      // a star: each latitude hears one frequency. A disc of dust goes around it
+        if (c > 0.8) {
+            float d = (c - 0.8) * 5.0, gap = floor(d * 4.0) / 4.0;
+            float r = 1.75 + 0.95 * (gap + (d - gap) * 0.62);
+            ear = 0.35 + 0.65 * d;
+            float an = a * 2.0 * PI + t * 0.9 / (r * sqrt(r));
+            vec3 p = vec3(r * cos(an), (b - 0.5) * 0.03 + 0.50 * level(ear * 63.0) * noise_d(vec3(cos(an), sin(an), 0.0) * 2.6 + vec3(0.0, 0.0, t * 0.8 + d * 1.5)).w, r * sin(an));
+            p.yz = turn(0.38) * p.yz;
+            return p;
+        }
+        vec3 n = sphere(a, b);
+        n.xz = turn(t * 0.12) * n.xz;
+        ear = abs(n.y);
+        float ridge = 1.0 - abs(noise_d(n * 2.6 + vec3(0.0, t * 0.15, form.w)).w) * 2.2;
+        float r = 0.92 + 0.10 * ridge + level(ear * 50.0) * (0.25 + 0.55 * ridge * ridge) + 0.12 * kick;
+        return n * r * (c < 0.16 ? pow(c / 0.16, 0.5) * 0.9 : 1.0 - 0.05 * c);
+    }
+    if (which == 1) {                                      // a galaxy: a density wave makes the arms. The middle hears the bass
+        float r = a < 0.16 ? 0.42 * pow(a / 0.16, 0.6) : 0.25 - 0.85 * log(1.0 - (a - 0.16) / 0.84 * 0.955);
+        ear = clamp(r / 2.8, 0.0, 1.0);
+        float an = b * 2.0 * PI + t * 0.55 / (0.35 + r), lane = log(r + 0.06) * 4.6 - t * 0.25;
+        float arm = smoothstep(0.15, 0.6, r);
+        an -= 0.46 * sin(an * 2.0 - lane) * arm;
+        an += 0.10 * noise_d(vec3(r * 5.0, an * 2.0, 3.0)).w * arm;       // clouds in the arms
+        float flat_part = exp(-r * 1.6), y = (rnd(id, 12u) - 0.5) * (rnd(id, 13u) + 0.15) * (0.75 * flat_part + 0.10);
+        y += sin(an * 2.0 - lane + r * 3.0 - t * 1.6) * level(ear * 60.0) * 0.34;
+        vec3 p = vec3(r * cos(an), y + bass * 0.35 * exp(-r * 3.0) * sign(c - 0.5), r * sin(an));
+        p.xy = turn(0.22) * p.xy;
+        return p;
+    }
+    if (which == 2) {                                      // an ocean: the last seconds of the song as a land that moves away
+        float row = (floor(a * 150.0) + 0.5) / 150.0, x = b * 2.0 - 1.0;
+        bool loose = c < 0.35;
+        if (loose) row = a;
+        ear = pow(abs(x), 0.85);
+        float h = past(ear * 63.0, row);
+        vec3 p = vec3(x * 3.6, pow(h, 2.4) * (2.1 - 0.9 * row) - 0.95 + 0.07 * sin(x * 6.0 + row * 9.0 - t), 2.9 - row * 6.2);
+        if (loose) p.y -= c * 1.3 * (h * h + 0.12);        // the light falls through the water
+        return p;
+    }
+    if (which == 3) {                                      // a knot: a rope of eight strands, and each strand is one part of the sound
+        float s = fract(a + t * 0.012), strand = floor(b * 8.0), q = fract(b * 8.0) * 2.0 * PI;
+        ear = (strand + 0.5) / 8.0;
+        vec3 m = knot(s), d = normalize(knot(s + 0.002) - m), u = normalize(cross(d, vec3(0.13, 1.0, 0.07))), v = cross(d, u);
+        float e = level(ear * 58.0), an = strand * PI / 4.0 + s * 44.0 + t * 0.4;
+        float R = 0.15 + 0.05 * kick + 0.20 * e + 0.07 * e * sin(s * 150.0 - t * 7.0 + strand), thick = (0.022 + 0.030 * e) * (c < 0.5 ? sqrt(c * 2.0) : 1.0);
+        vec3 o = u * cos(an) + v * sin(an), w = cross(d, o);
+        return m * 1.08 + o * R + (o * cos(q) + w * sin(q)) * thick;
+    }
+    if (which == 4) {                                      // a helix: two strands, and the steps between them are the sound
+        float s = a * 2.0 - 1.0;
+        ear = abs(s);
+        float an = s * 7.5 + t * 0.7, e = level(ear * 62.0), R = 0.62 + 0.35 * e + 0.08 * kick;
+        vec2 w = vec2(cos(an), sin(an));
+        vec3 p;
+        if (c < 0.62) {
+            float side = c < 0.31 ? 1.0 : -1.0, q = b * 2.0 * PI + s * 90.0;
+            p = vec3(s * 2.9, side * w * R) + vec3(0.25 * cos(q), cos(q) * w + sin(q) * vec2(-w.y, w.x)) * (0.05 + 0.13 * e);
+        } else {
+            float st = (floor(s * 26.0) + 0.5) / 26.0, k = b * 2.0 - 1.0;
+            an = st * 7.5 + t * 0.7;
+            p = vec3(st * 2.9 + (c - 0.8) * 0.06, vec2(cos(an), sin(an)) * R * k);
+            ear = abs(st);
+        }
+        p.xy = turn(0.32) * p.xy;
+        return p;
+    }
+    if (which == 5) {                                      // a flower: four rows of leaves that open with the bass
+        float shell = floor(c * 4.0), leaves = 5.0 + shell, an = b * 2.0 * PI, open = 0.20 + 0.19 * shell + 0.22 * bass + 0.08 * kick;
+        float leaf = pow(abs(cos(an * leaves * 0.5 + shell * 0.9 + t * 0.10)), 0.65), r = pow(a, 0.6);
+        ear = clamp(r * 0.8 + shell * 0.05, 0.0, 1.0);
+        float len = (1.05 + 0.34 * shell) * (0.25 + 0.75 * leaf) * r, up = open * (0.60 + 0.75 * r);
+        vec3 p = vec3(cos(an) * sin(up) * len, cos(up) * len - 0.6, sin(an) * sin(up) * len) * 1.5;
+        p.y += sin(r * 9.0 - t * 3.0) * level(ear * 60.0) * 0.16 * r;
+        if (shell == 0.0 && a < 0.22) { p = sphere(b, a / 0.22) * (0.16 + 0.22 * hits.y); p.y -= 0.35; ear = 0.0; }
+        p.yz = turn(0.30) * p.yz;
+        return p;
+    }
+    if (which == 6) {                                      // the being: a bell that swims with the kick, and arms that hang in the sound
+        float swim = 0.5 + 0.5 * kick, lift = 0.55 + 0.22 * sin(t * 0.7) + 0.20 * bass;
+        if (c < 0.52) {
+            float u = pow(a, 0.75), th = u * (1.62 + 0.25 * (1.0 - swim)), an = b * 2.0 * PI;
+            ear = u;
+            float rib = 0.05 * cos(an * 16.0) * u, R = 1.28 - 0.26 * swim * u + rib + 0.16 * level(ear * 50.0) * u;
+            float skin = c < 0.12 ? 0.55 + c * 2.0 : 1.0;
+            return vec3(R * sin(th) * cos(an) * skin, (0.95 + 0.20 * swim) * cos(th) * skin + lift, R * sin(th) * sin(an) * skin);
+        }
+        float arms = 22.0, k = floor(b * arms), inner = mod(k, 3.0) == 0.0 ? 0.35 : 1.0, an = k / arms * 2.0 * PI, len = 1.7 + 0.9 * fract(k * 0.618);
+        ear = a;
+        float e = level(a * 60.0), w = (0.07 + 0.30 * e) * a, ph = a * 7.0 - t * 2.4 + k * 1.7;
+        float R = (1.02 - 0.25 * swim) * inner * (1.0 - 0.35 * a), thick = (1.0 - a) * 0.05 + 0.012, q = fract(b * arms) * 2.0 * PI;
+        return vec3(R * cos(an) + sin(ph) * w + cos(q) * thick, lift - 0.05 - a * len, R * sin(an) + cos(ph * 0.83) * w + sin(q) * thick);
+    }
+    if (which == 7) {                                      // the cover of the song: bright parts stand out
+        vec2 uv = vec2(float(id % uint(size.x)) + rnd(id, 9u), float(id / uint(size.x)) + rnd(id, 10u)) / size.xy;
+        vec3 col = textureLod(u_cover, uv, 0.0).rgb;
+        float l = dot(col, vec3(0.3, 0.59, 0.11));
+        ear = clamp(length(uv - 0.5) * 1.3, 0.0, 1.0);
+        float e = level(ear * 60.0), d = length(uv - 0.5);
+        return vec3((uv.x - 0.5) * 3.3, (0.5 - uv.y) * 3.3, (l - 0.4) * (0.35 + 0.9 * e) + 0.14 * kick * cos(d * 16.0 - t * 5.0));
+    }
+    if (which == 8) {                                      // the name of the song
+        int n = int(extra.x);
+        if (n > 0 && c < 0.95) {
+            vec4 w = words[min(int(a * float(n)), n - 1)];
+            ear = clamp(w.x / 5.0 + 0.5, 0.0, 1.0);
+            return vec3(w.xy + (vec2(b, rnd(id, 7u)) - 0.5) * w.z, (rnd(id, 8u) - 0.5) * 0.14) * vec3(1.0, 1.0, 1.0 + 2.0 * level(ear * 60.0));
+        }
+        return sphere(a, b) * vec3(3.6, 1.9, 1.6) * pow(rnd(id, 7u), 0.6);
+    }
+    return sphere(a, b);
+}
+
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(px, ivec2(size.xy)))) return;
+    uint id = uint(px.y) * uint(size.x) + uint(px.x);
+    vec4 P = texelFetch(u_pos, px, 0), V = texelFetch(u_vel, px, 0);
+    vec3 p = P.xyz, v = V.xyz;
+    float dt = size.z, t = size.w, a = rnd(id, 1u), b = rnd(id, 2u), c = rnd(id, 3u), who = rnd(id, 4u), own = rnd(id, 5u);
+
+    // The form. Each particle goes at its own time, so the old form flows into the new one.
+    float ear0, ear1, m = clamp(form.z * 1.7 - own * 0.7, 0.0, 1.0);
+    m = m * m * (3.0 - 2.0 * m);
+    vec3 want = place(int(form.y), id, a, b, c, ear1);
+    float ear = ear1;
+    if (m < 1.0) {
+        vec3 old = place(int(form.x), id, a, b, c, ear0);
+        want = mix(old, want, m);
+        ear = mix(ear0, ear1, m);
+    }
+    float flow = 4.0 * m * (1.0 - m);                      // 1 in the middle of a change
+    ear = clamp(ear, 0.0, 1.0);
+    float e = level(ear * 63.0), hot = P.w;
+
+    // The black hole before a drop: a thin disc that turns faster and faster.
+    float hole = drop.x;
+    vec3 orbit = vec3(0.0), inward = vec3(0.0);       // the speed on the disc, and the pull that keeps a particle on it
+    if (hole > 0.0) {
+        float fall = smoothstep(0.93, 1.0, hole), r = (0.56 + 1.05 * pow(own, 1.4)) * mix(1.5, 1.0, hole) * (1.0 - 0.8 * fall), an = b * 2.0 * PI + t * 5.5 / (own + 0.45);
+        vec3 disc = vec3(r * cos(an), (c - 0.5) * 0.03 * r, r * sin(an));
+        if (who > 0.9) disc = vec3((a - 0.5) * 0.06, sign(b - 0.5) * (0.1 + 2.4 * c * hole), (own - 0.5) * 0.06);   // two thin rays
+        else {
+            float w = 5.5 / (own + 0.45);
+            orbit = vec3(-disc.z, 0.0, disc.x) * w, inward = -vec3(disc.x, 0.0, disc.z) * w * w;
+            orbit.xy = turn(0.35) * orbit.xy, inward.xy = turn(0.35) * inward.xy;
+        }
+        disc.xy = turn(0.35) * disc.xy;
+        want = mix(want, disc, hole * hole * (3.0 - 2.0 * hole));
+    }
+
+    if (extra.z > 0.5) { p = want; v = vec3(0.0); }
+    bool form_part = who < 0.76, dust = who > 0.94;
+    float k = form_part ? 30.0 : dust ? 0.5 : 5.0, damp = form_part ? 7.5 : dust ? 1.1 : 2.8;
+    k *= 1.0 - 0.80 * flow;
+    k = mix(k, 42.0, hole);
+    float since = drop.y, calm = smoothstep(0.15, 1.7, since);   // after an explosion the springs come back slowly
+    k *= mix(0.03, 1.0, calm);
+    damp *= mix(0.35, 1.0, calm);
+
+    float held = hole * hole * (3.0 - 2.0 * hole);
+    vec3 acc = (want - p) * k + (orbit * damp + inward) * held;
+    float swirl = (form_part ? 0.7 : dust ? 2.4 : 2.0) * (0.35 + 1.5 * hits.w + 0.8 * e) + 7.0 * flow + 5.0 * (1.0 - calm);
+    acc += curl(p * 1.15 + vec3(0.0, t * 0.10, form.w)) * swirl * (1.0 - 0.8 * hole);
+    acc += curl(p * 3.3 - vec3(t * 0.21, 0.0, 0.0)) * swirl * 0.35 * (1.0 - hole);
+
+    // The gas: particles push each other out of full places. The light comes from the same grid.
+    float h = WORLD * 2.0 / float(GRID);
+    vec4 here = gas_at(u_gas, p);
+    vec3 up = vec3(gas_at(u_gas, p + vec3(h, 0, 0)).x - gas_at(u_gas, p - vec3(h, 0, 0)).x, gas_at(u_gas, p + vec3(0, h, 0)).x - gas_at(u_gas, p - vec3(0, h, 0)).x,
+                   gas_at(u_gas, p + vec3(0, 0, h)).x - gas_at(u_gas, p - vec3(0, 0, h)).x);
+    vec3 push = -up * (form_part ? 0.35 : 1.2);
+    acc += push / max(1.0, length(push) / 9.0);
+
+    // The song: the particle jumps when its own frequency plays. A kick goes through the whole swarm as a wave.
+    float l = length(p) + 1e-4;
+    vec3 out_way = p / l;
+    acc += out_way * e * e * (form_part ? 2.0 : 6.0) * (own - 0.25);
+    acc += out_way * hits.y * (form_part ? 2.5 : 7.0) * own * exp(-l * 0.5);
+
+    // The explosion: a shell of pressure that moves out.
+    float wave = since * 5.5, shell = exp(-pow((l - wave) * 2.2, 2.0)) * exp(-since * 1.4);
+    acc += (out_way + 0.35 * curl(p * 2.0 + form.w)) * shell * drop.z * 95.0 * (0.35 + own);
+
+    if (mouse.w != 0.0) {
+        vec3 to = mouse.xyz + mouse_way.xyz * dot(p - mouse.xyz, mouse_way.xyz) - p;
+        float d2 = dot(to, to);
+        acc += (to * 70.0 + cross(to, mouse_way.xyz) * 60.0) * mouse.w * exp(-d2 * 1.3);
+    }
+    if (l > 4.6) acc -= out_way * (l - 4.6) * 12.0;
+
+    v += acc * dt;
+    v *= exp(-damp * dt);
+    float sp = length(v);
+    if (sp > 14.0) v *= 14.0 / sp;
+    p += v * dt;
+
+    float shine = e * e * (0.6 + 1.4 * own);
+    if (own > 0.985) shine += 3.5 * extra.y * step(0.55, fract(own * 9173.0 + floor(t * 11.0) * 0.618));    // sparks of the treble
+    hot = mix(hot, shine, 1.0 - exp(-dt * (shine > hot ? 26.0 : 5.0)));
+    if (extra.z > 0.5) hot = 0.0;
+    if (any(isnan(p)) || any(isnan(v))) { p = want; v = vec3(0.0); hot = 0.0; }
+
+    imageStore(o_pos, px, vec4(p, hot));
+    imageStore(o_vel, px, vec4(v, uintBitsToFloat(packHalf2x16(max(vec2(here.y, here.z), 0.002)))));
+    ivec3 cell = cell_of(p);
+    if (all(greaterThanEqual(cell, ivec3(0))) && all(lessThan(cell, ivec3(GRID)))) {
+        uint i = cell_index(cell) * 2u;
+        atomicAdd(grid[i], 1u);
+        atomicAdd(grid[i + 1u], uint(clamp(hot, 0.0, 8.0) * 64.0));
+    }
+}

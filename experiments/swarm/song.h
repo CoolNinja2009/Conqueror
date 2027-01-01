@@ -1,0 +1,37 @@
+/* song.h: what Swarm knows about a song before it plays: its parts, and the moments where the drums come in (the drops).
+ *
+ * Pure C with the FFT of vis_dsp.h. A part that sounds like an earlier part has the same kind, so the chorus gets the same form each time. */
+#ifndef SWARM_SONG_H
+#define SWARM_SONG_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum { SONG_PARTS = 64, SONG_DROPS = 64 };
+
+typedef struct SongPart {
+    double start;      /* seconds */
+    int kind;          /* 0, 1, 2, ...: parts that sound alike have the same kind */
+    float power;       /* 0 to 1: how loud this part is in this song */
+} SongPart;
+
+typedef struct SongDrop {
+    double at;         /* seconds */
+    float force;       /* 0 to 1 */
+} SongDrop;
+
+typedef struct SongMap {
+    double duration;
+    int nparts, ndrops, nkinds;
+    SongPart part[SONG_PARTS];
+    SongDrop drop[SONG_DROPS];
+} SongMap;
+
+/* mono: n samples at rate, -1 to 1. False: no memory. */
+bool song_map(const float *mono, int n, int rate, SongMap *out);
+int  song_part_at(const SongMap *m, double t);    /* the index of the part */
+/* The drop that comes next (at >= t) or was last (at <= t); NULL: none. */
+const SongDrop *song_next_drop(const SongMap *m, double t);
+const SongDrop *song_last_drop(const SongMap *m, double t);
+
+#endif
