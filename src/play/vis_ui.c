@@ -1,7 +1,7 @@
 /* vis_ui.c: the tab "Visualizer" of the options panel (docs/plans/m4-audio-visualiser.md, section 2.7; the words are
  * in docs/notes/player-visualiser-wording.md).
  *
- * The heading, one line of help, the status lines that apply, the switch, the library (folders, then the visualisers of the open folder), then only the
+ * The heading, one line of help, the status lines that apply, the switch, the library (lists that open in place), then only the
  * settings of the chosen visualiser, then "Reset to defaults". Each row is a label and a group of chips with the role radio (opts_chip). A chip calls
  * vis_set_option, the same path as the client message "conqueror-vis", and the option is saved at once. */
 #include <stdio.h>
@@ -132,44 +132,45 @@ const char *vis_label(const VisOpts *o) {
     return n->folder;
 }
 
-static struct { char open[128], chosen[128]; } T;   /* the open folder, and the folder of the chosen one in the last frame */
+static struct { char open[128], chosen[128], shown[128]; } T;   /* the open list ("": none), the list of the chosen one, and the open one in the last frame */
 
-static void folder_tile(int i, const char *name, int count) {
-    bool on = !strcmp(T.open, name), here = !strcmp(T.chosen, name);
-    bare_row(.id = BARE_IDI("vis_folder_tile", i), .width = BARE_GROW, .height = 44, .pad = { 0, 10, 0, 10 }, .gap = 9, .radius = 9, .align = BARE_CENTER,
-             .color = on ? BARE_RGBA(72, 160, 255, 70) : BARE_RGBA(255, 255, 255, 12), .border = 1, .border_color = on ? BARE_RGBA(72, 160, 255, 255) : BARE_CLEAR,
-             .hover = { .color = on ? BARE_RGBA(72, 160, 255, 90) : HOVER }, .cursor = BARE_CURSOR_HAND, .focusable = true,
-             .a11y = { .role = BARE_ROLE_TAB, .label = name, .value = bare_fmt("%d", count), .selected = on }) {
-        if (bare_this().clicked || kit_key_pressed(bare_this())) snprintf(T.open, sizeof T.open, "%s", name);
-        kit_icon(0xE8B7, 15, here ? ACCENT : BARE_WHITE);
-        bare_row(.width = BARE_GROW) bare_text(name, .size = 12.5f, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
+/* The head of one list. A click opens the list in its place, or closes it. */
+static void list_head(int i, const char *name, int count, bool open) {
+    bool here = !strcmp(T.chosen, name);
+    bare_row(.id = BARE_IDI("vis_list", i), .width = BARE_GROW, .height = 34, .pad = { 0, 10, 0, 8 }, .gap = 9, .radius = 8, .align = BARE_CENTER, .color = BARE_CLEAR,
+             .hover = { .color = HOVER }, .cursor = BARE_CURSOR_HAND, .focusable = true,
+             .a11y = { .role = BARE_ROLE_BUTTON, .label = name, .value = bare_fmt("%d", count), .selected = open, .expand = open ? BARE_EXPANDED : BARE_COLLAPSED }) {
+        if (bare_this().clicked || kit_key_pressed(bare_this())) snprintf(T.open, sizeof T.open, "%s", open ? "" : name), T.shown[0] = 0;
+        kit_icon(open ? IC_DOWN : IC_CHEVRON, 10, DIM);
+        bare_text(name, .size = 13, .weight = BARE_SEMIBOLD, .color = here ? ACCENT : BARE_WHITE, .nowrap = true);
+        bare_box(.width = BARE_GROW);
         bare_text(bare_fmt("%d", count), .size = 11.5f, .color = FAINT, .nowrap = true);
     }
 }
 
-typedef struct Folder { const char *name; int count; } Folder;
-enum { FOLDERS = 64, FOLDER_LINE = 3, ITEM_LINE = 4 };
+typedef struct VisGroup { const char *name; int count; } VisGroup;
+enum { GROUPS = 64, ITEM_LINE = 2 };
 
 /* NCS and the other built-in folders come after the styles of the program, and the folders of the user are last. */
-static int folders(Folder out[FOLDERS]) {
+static int groups(VisGroup out[GROUPS]) {
     int n = 0;
     for (; n < NATIVES; n++) { out[n].name = NATIVE[n].folder; items_of(&NATIVE[n], &out[n].count); }
     for (int i = 0; i < vis_list_count(); i++) {
         const char *name = vis_list_item(i).folder;
         int k = 0;
         while (k < n && strcmp(out[k].name, name)) k++;
-        if (k == n && n == FOLDERS) continue;
-        if (k == n) out[n++] = (Folder){ name, 0 };
+        if (k == n && n == GROUPS) continue;
+        if (k == n) out[n++] = (VisGroup){ name, 0 };
         out[k].count++;
     }
     return n;
 }
 
 /* One visualiser. look: a Phonk preset, which shows its colours; -1: none. True when the user chose it. */
-static bool item_tile(BareId id, const char *name, const char *help, bool on, int look) {
+static bool item_row(BareId id, const char *name, const char *help, bool on, int look) {
     bool chosen = false;
-    bare_row(.id = id, .width = BARE_GROW, .height = 34, .pad = { 0, 8, 0, look < 0 ? 10.0f : 6.0f }, .gap = 7, .radius = 8, .align = BARE_CENTER,
-             .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 18), .hover = { .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 40) },
+    bare_row(.id = id, .width = BARE_GROW, .height = 30, .pad = { 0, 8, 0, 8 }, .gap = 8, .radius = 7, .align = BARE_CENTER,
+             .color = on ? ACCENT : BARE_CLEAR, .hover = { .color = on ? ACCENT : HOVER },
              .cursor = BARE_CURSOR_HAND, .focusable = true, .a11y = { .role = BARE_ROLE_RADIO, .label = name, .help = help, .checked = on }) {
         chosen = !on && (bare_this().clicked || kit_key_pressed(bare_this()));
         if (look >= 0) {
@@ -186,51 +187,36 @@ static bool item_tile(BareId id, const char *name, const char *help, bool on, in
     return chosen;
 }
 
-static void library(void) {
+/* The visualisers of the open list. */
+static void list_items(const char *name, const Native *n) {
     const VisOpts *o = vis_options();
-    vis_list_refresh();
-    if (strcmp(T.chosen, folder_now())) {   /* at the start, and after a copy or a new file: show where it is */
-        snprintf(T.chosen, sizeof T.chosen, "%s", folder_now());
-        snprintf(T.open, sizeof T.open, "%s", T.chosen);
-    }
-    Folder f[FOLDERS];
-    int nf = folders(f), open = 0;
-    while (open < nf && strcmp(f[open].name, T.open)) open++;
-    if (open == nf) snprintf(T.open, sizeof T.open, "%s", f[open = 0].name);   /* the folder went away */
-    bare_column(.width = BARE_GROW, .gap = 6, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Library" }) {
-        bare_text("Library", .size = 12, .color = DIM);
-        for (int line = 0; line < nf; line += FOLDER_LINE)
-            bare_row(.width = BARE_GROW, .gap = 6)
-                for (int i = line; i < line + FOLDER_LINE; i++) {
-                    if (i < nf) folder_tile(i, f[i].name, f[i].count);
-                    else bare_box(.width = BARE_GROW);
-                }
-        vis_list_add_row();
-        bare_text("A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet.", .size = 11, .color = DIM);
-    }
-    const Native *n = open < NATIVES ? &NATIVE[open] : NULL;
     int own = 0, choose = -1;   /* own: the items of the program. The files come after them */
     const Choice *c = n ? items_of(n, &own) : NULL;
     int count = own;
     const char *value = n && o->style == n->style ? vis_opts_get(o, n->key) : NULL;
-    int at[300];   /* the items of vis_list.h in this folder */
-    for (int i = 0; i < vis_list_count() && count - own < 300; i++) if (!strcmp(vis_list_item(i).folder, T.open)) at[count++ - own] = i;
-    /* A large folder scrolls by itself, so the settings below it stay near. */
-    enum { LINES = 5, STEP = 40 };
+    int at[300];   /* the items of vis_list.h in this list */
+    for (int i = 0; i < vis_list_count() && count - own < 300; i++) if (!strcmp(vis_list_item(i).folder, name)) at[count++ - own] = i;
+    /* A long list scrolls by itself, so the other lists and the settings stay near. */
+    enum { LINES = 7, STEP = 32 };
     bool large = count > LINES * ITEM_LINE;
-    bare_column(.width = BARE_GROW, .gap = 6, .pad = { 0, 14, 4, 2 }) {
-        bare_text(T.open, .size = 12, .color = DIM);
-        bare_column(.id = BARE_ID("vis_items"), .width = BARE_GROW, .height = large ? LINES * STEP + STEP / 2 : BARE_FIT, .scroll = large ? BARE_SCROLL_Y : 0, .gap = 6,
-                    .pad = { 0, large ? 10.0f : 0, 0, 0 }, .a11y = { .role = BARE_ROLE_GROUP, .label = T.open }) {
+    if (strcmp(T.shown, name)) {   /* it opens now: show the chosen one */
+        snprintf(T.shown, sizeof T.shown, "%s", name);
+        int chosen = 0;
+        for (int i = 0; i < count; i++) if (i < own ? value && !strcmp(value, c[i].value) : vis_list_item(at[i - own]).chosen) chosen = i;
+        if (large) bare_scroll_to(BARE_ID("vis_items"), -1, (float)((chosen / ITEM_LINE > 2 ? chosen / ITEM_LINE - 2 : 0) * STEP), true);
+    }
+    bare_column(.width = BARE_GROW, .gap = 6, .pad = { 0, 0, 6, 27 }) {
+        bare_column(.id = BARE_ID("vis_items"), .width = BARE_GROW, .height = large ? LINES * STEP + STEP / 2 : BARE_FIT, .scroll = large ? BARE_SCROLL_Y : 0, .gap = 2,
+                    .pad = { 0, large ? 10.0f : 0, 0, 0 }, .a11y = { .role = BARE_ROLE_GROUP, .label = name }) {
             for (int left = 0; left < count; left += ITEM_LINE)
-                bare_row(.width = BARE_GROW, .gap = 6)
+                bare_row(.width = BARE_GROW, .gap = 4)
                     for (int i = left; i < left + ITEM_LINE; i++) {
                         if (i >= count) { bare_box(.width = BARE_GROW); continue; }
                         if (i < own) {
-                            if (item_tile(BARE_IDI("vis_look", i), c[i].label, NULL, value && !strcmp(value, c[i].value), n->style == VIS_STYLE_PHONK ? i : -1)) choose = i;
+                            if (item_row(BARE_IDI("vis_look", i), c[i].label, NULL, value && !strcmp(value, c[i].value), n->style == VIS_STYLE_PHONK ? i : -1)) choose = i;
                         } else {
                             VisListItem it = vis_list_item(at[i - own]);
-                            if (item_tile(BARE_IDI("vis_file", at[i - own]), it.name, it.own ? it.file : NULL, it.chosen, -1)) choose = i;
+                            if (item_row(BARE_IDI("vis_file", at[i - own]), it.name, it.own ? it.file : NULL, it.chosen, -1)) choose = i;
                         }
                     }
         }
@@ -243,6 +229,28 @@ static void library(void) {
         vis_set_option(n->key, c[choose].value);
         vis_set_option("style", n->name);
     } else if (choose >= 0) vis_list_choose(at[choose - own]);
+}
+
+static void library(void) {
+    vis_list_refresh();
+    if (strcmp(T.chosen, folder_now())) {   /* at the start, and after a copy or a new file: show where it is */
+        snprintf(T.chosen, sizeof T.chosen, "%s", folder_now());
+        snprintf(T.open, sizeof T.open, "%s", T.chosen);
+    }
+    VisGroup f[GROUPS];
+    int nf = groups(f);
+    bare_column(.width = BARE_GROW, .gap = 2, .pad = { 0, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = "Library" }) {
+        bare_text("Library", .size = 12, .color = DIM);
+        for (int i = 0; i < nf; i++) {
+            bool open = !strcmp(f[i].name, T.open);
+            list_head(i, f[i].name, f[i].count, open);
+            if (open) list_items(f[i].name, i < NATIVES ? &NATIVE[i] : NULL);
+        }
+        bare_box(.height = 4);
+        vis_list_add_row();
+        bare_box(.height = 2);
+        bare_text("A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet.", .size = 11, .color = DIM);
+    }
 }
 
 /* The picture for the background of a preset: its file names, and the buttons to choose and to remove it. */
@@ -281,9 +289,9 @@ void vis_options_tab(void) {
         const char *status = vis_feed_state_text();
         if (status) bare_text(status, .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_particles_available())
-            bare_text("The folder 3D isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
+            bare_text("The list 3D isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_phonk_available())
-            bare_text("The folder Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
+            bare_text("The list Phonk isn't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         if (!vis_custom_available())
             bare_text("Visualizers from files aren't available on this PC.", .size = 12, .color = BARE_RGBA(255, 196, 60, 255));
         bare_row(.width = BARE_GROW, .pad = { 0, 10, 0, 0 })

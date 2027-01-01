@@ -9,21 +9,23 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-expect tab "ASCII" selected
+expect button "ASCII" selected
 expect radio "Symmetric" checked
 click radio "Left to right"
 expect text "ASCII  ·  Left to right"
-click tab "3D"
+click button "3D"
 expect radio "Line" unchecked
 click radio "Dots" in #vis_items
 expect text "3D  ·  Dots"
+hover text "Bass sensitivity"
 expect text "Bass sensitivity"
-click tab "NCS"
+click button "NCS"
 click radio "NCS Ring"
 expect text "NCS  ·  NCS Ring"
+hover text "Swell"
 expect text "Swell"
 shot "visualizer_library_ncs.png"
-click tab "Neon"
+click button "Neon"
 click radio "Wave"
 expect button "Edit"
 click checkbox "Show the visualizer"
@@ -31,7 +33,7 @@ expect text "Library" count 0
 click checkbox "Show the visualizer"
 expect text "Neon  ·  Wave"
 expect radio "Wave" checked
-click tab "Phonk"
+click button "Phonk"
 expect radio "Wave" count 0
 expect radio "Neon" unchecked
 shot "visualizer_library_phonk.png"

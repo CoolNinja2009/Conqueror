@@ -9,11 +9,12 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-expect tab "Phonk" selected
+expect button "Phonk" selected
 expect text "Phonk  ·  Neon"
 expect radio "Neon" checked
 click radio "Shadow"
 expect radio "Shadow" checked
+hover radio "Neon"
 expect radio "Neon" unchecked
 shot "visualizer_phonk_options.png"
 expect radio "Void" count 1

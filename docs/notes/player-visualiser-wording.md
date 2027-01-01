@@ -32,8 +32,8 @@ A status line shows under the help line only when it applies.
 | --- | --- |
 | No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg wasn't found. The visualizer can't follow the sound. |
 | The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualizer can't follow this source. |
-| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | The folder 3D isn't available on this PC. |
-| The same for the style Phonk | The folder Phonk isn't available on this PC. |
+| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | The list 3D isn't available on this PC. |
+| The same for the style Phonk | The list Phonk isn't available on this PC. |
 | The same for the style Custom | Visualizers from files aren't available on this PC. |
 | "A different preset for each song" is on (below the presets, first line) | This song uses `<preset>`. |
 | "A different preset for each song" is on (below the presets) | Each song has its own preset now. Turn this off below to use the preset that you select. |
@@ -43,11 +43,11 @@ A status line shows under the help line only when it applies.
 | Where it appears | Text |
 | --- | --- |
 | Switch | Show the visualizer |
-| Heading of the folders | Library |
-| Folders | ASCII, 3D, Phonk, NCS, Shapes, My visualizers, and the folders of the user |
-| Buttons below the folders | Add a file…, Open folder |
+| Heading of the lists | Library |
+| Lists | ASCII, 3D, Phonk, NCS, Shapes, My visualizers, and the lists of the user |
+| Buttons below the lists | Add a file…, Open folder |
 | Line below the buttons | A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet. |
-| Heading of the settings, and the Export menu | `<folder>` · `<name>` |
+| Heading of the settings, and the Export menu | `<list>` · `<name>` |
 
 ### Visualizers from files
 
@@ -74,7 +74,7 @@ The file is `player-visualiser.conf` in the state folder of the player (`%LOCALA
 
 | Key | Values | Label in the tab | Choices in the tab |
 | --- | --- | --- | --- |
-| `style` | `ascii`, `particles`, `phonk`, `custom`, `off` | Library | The folders ASCII, 3D, Phonk and the folders of files; off is the switch "Show the visualizer" |
+| `style` | `ascii`, `particles`, `phonk`, `custom`, `off` | Library | The lists ASCII, 3D, Phonk and the lists of files; off is the switch "Show the visualizer" |
 | `sensitivity` | `auto`, `low`, `normal`, `high` | Sensitivity | Auto, Low, Normal, High |
 | `idle` | `yes`, `no` | Idle animation on pause | On, Off |
 | `ascii-layout` | `symmetric`, `linear`, `ring` | Layout | Symmetric, Left to right, Ring |

@@ -8,7 +8,7 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-click tab "My visualizers"
+click button "My visualizers"
 click radio "Rings"
 expect text "This visualizer has an error"
 expect text "rings.cqvis:5: attempt to call a nil value (global 'circl')" count 2

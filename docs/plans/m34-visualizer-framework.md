@@ -29,12 +29,12 @@ The trails (`trail`) read the last picture with a zoom, a turn and a move. That 
 
 ## The library
 
-Options > Visualizer has one list for all visualisers, in folders. A folder opens its visualisers, and the settings of the chosen one are below them.
+Options > Visualizer has one library for all visualisers. It has lists that open in place, one at a time. The settings of the chosen visualiser are below the lists.
 
 - ASCII, 3D and Phonk are the styles of the program. Each value of one key (`ascii-layout`, `particles-ring`, `phonk-look`) is a visualiser. The table is
   `NATIVE` in `vis_ui.c`. They draw with their own shaders in C, because a `.cqvis` file has no pixel shaders. So a user cannot copy and change them.
-- NCS and Shapes are the built-in files, from the folders of `visualizers/`. A new folder there is a new folder in the library.
-- "My visualizers" and the folders of the user come last.
+- NCS and Shapes are the built-in files, from the folders of `visualizers/`. A new folder there is a new list in the library.
+- "My visualizers" and the lists of the user (folders in the folder of the user) come last.
 - `player-visualiser.conf` keeps its keys, so the choice of an older version stays.
 
 ## Safety

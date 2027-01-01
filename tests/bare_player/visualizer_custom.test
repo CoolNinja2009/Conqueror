@@ -10,8 +10,8 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-expect tab "Phonk" selected
-click tab "Shapes"
+expect button "Phonk" selected
+click button "Shapes"
 expect radio "Halo" unchecked
 click radio "Halo"
 expect radio "Halo" checked
@@ -26,11 +26,12 @@ click radio "Red"
 expect radio "Red" checked
 click checkbox "Round bars"
 expect checkbox "Round bars" unchecked
+hover button "Reset this visualizer"
 expect button "Reset this visualizer"
 shot "visualizer_custom_starter.png"
 click button "Make a copy to change"
 expect text "Copied. Choose Edit to change it."
-expect tab "My visualizers" selected
+expect button "My visualizers" selected
 expect radio "My Starter" checked
 expect button "Edit"
 expect radio "Default" checked
