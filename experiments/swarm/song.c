@@ -48,9 +48,12 @@ static void find_drops(const float *bass, const float *hit, int nf, double durat
             int at = best;
             for (int i = best > 16 ? best - 16 : 0; i < best + 24 && i < nf; i++) if (hit[i] * (1 - 0.015f * (float)abs(i - best)) > hit[at] * (1 - 0.015f * (float)abs(at - best))) at = i;
             double t = at * STEP;
-            if (t > 1.0 && t < duration - 2) m->drop[m->ndrops++] = (SongDrop){ t, fminf(rise[best] * 2.5f, 1) };
+            if (t > 1.0 && t < duration - 2) m->drop[m->ndrops++] = (SongDrop){ t, fminf(rise[best] * 2.5f, 1), fminf(fmaxf((rise[best] - 0.14f) / 0.34f, 0), 1) };
             for (int i = best - 160 > 0 ? best - 160 : 0; i < best + 160 && i < nf; i++) rise[i] = 0;   /* 8 s without another one */
         }
+        float most = 0.01f;                    /* the hardest drop of a song is near to full, the others keep their distance to it */
+        for (int i = 0; i < m->ndrops; i++) most = fmaxf(most, m->drop[i].punch);
+        for (int i = 0; i < m->ndrops; i++) m->drop[i].punch *= 1 + 0.35f * (fminf(1 / most, 1.6f) - 1);
         qsort(m->drop, (size_t)m->ndrops, sizeof m->drop[0], by_time);
     }
     free(rise);

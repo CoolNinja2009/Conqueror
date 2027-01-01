@@ -25,9 +25,14 @@ target_include_directories(swarm_core PUBLIC ${ROOT}/src/plat ${ROOT}/src/play $
 target_link_libraries(swarm_core PUBLIC shlwapi shell32 ole32 oleaut32 uuid advapi32 bcrypt windowscodecs gdi32 user32 comctl32 uxtheme dwmapi propsys
     cldapi cfgmgr32 wbemuuid virtdisk netapi32 wofutil taskschd)
 
+# The shapes are pure C: a test makes all of them without a window.
+add_library(swarm_shapes STATIC shapes.c shapes_math.c shapes_life.c shapes_things.c)
+target_link_libraries(swarm_shapes PUBLIC swarm_core)
+target_compile_options(swarm_shapes PRIVATE /wd4244 /wd4305)    # tables of float with whole numbers
+
 add_executable(swarm swarm.c swarm_gpu.c)
 set_target_properties(swarm PROPERTIES OUTPUT_NAME Swarm)
-target_link_libraries(swarm PRIVATE swarm_core bare SDL3::SDL3-static)
+target_link_libraries(swarm PRIVATE swarm_shapes swarm_core bare SDL3::SDL3-static)
 bare_add_shaders(swarm OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/generated/swarm_shaders.h SOURCES
     shaders/swarm_clear.glsl shaders/swarm_move.glsl shaders/swarm_gas.glsl shaders/swarm_points.glsl
     shaders/swarm_fog.glsl shaders/swarm_down.glsl shaders/swarm_up.glsl shaders/swarm_final.glsl)
@@ -37,3 +42,6 @@ add_executable(test_swarm_song test_song.c)
 target_include_directories(test_swarm_song PRIVATE ${ROOT}/tests)
 target_link_libraries(test_swarm_song PRIVATE swarm_core)
 add_test(NAME swarm_song COMMAND test_swarm_song)
+add_executable(test_swarm_shapes test_shapes.c)
+target_link_libraries(test_swarm_shapes PRIVATE swarm_shapes)
+add_test(NAME swarm_shapes COMMAND test_swarm_shapes)

@@ -2,7 +2,7 @@
  *
  *     Swarm [song] [key=value ...]
  *
- * For the checks (on Bare's clock, without sound): silent=yes, at=<seconds>, form=<1 to 9>, skin=<1 to 7>, count=<1 to 4>, size=<w>x<h>, stats=yes.
+ * For the checks (on Bare's clock, without sound): silent=yes, at=<seconds>, form=<1 to 439, or a name with _ for a space>, build=<1 to 8>, skin=<1 to 7>, count=<1 to 4>, size=<w>x<h>, stats=yes.
  * volume=<0 to 100> is the volume at the start. */
 #include <math.h>
 #include <stdio.h>
@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 
 #include "bare.h"
+#include "shapes.h"
 #include "song.h"
 #include "swarm.h"
 #include "../../src/plat/plat.h"
@@ -250,25 +251,131 @@ static void take_song(void) {
 
 /* ---- what the swarm does in this moment ------------------------------------------------------------------------- */
 
-typedef struct Plan { int form, skin; } Plan;
+/* The plan is ready before the song starts: a list of pieces of about 12 seconds. Each piece has a form, and the forms next to each other are of different
+ * kinds. No form comes two times. Parts that sound alike have the same colours. The same song gets the same plan; the key R makes a new one. */
+enum { PIECES = 400 };
+typedef struct Piece { double at; int form, skin; } Piece;
+static struct { Piece piece[PIECES]; int n; unsigned seed; } Show;
 
-/* A part of the song always gets the same form and the same colours. */
-static Plan plan_at(const Song *s, double t) {
-    static const int POOL[] = { FORM_STAR, FORM_BEING, FORM_GALAXY, FORM_KNOT, FORM_FLOWER, FORM_OCEAN, FORM_HELIX, FORM_COVER };
-    static const int SKINS[] = { 0, 1, 2, 3, 4, 5 };
-    unsigned h = 2166136261u;
-    for (const char *c = s->title; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
-    const SongDrop *first = song_next_drop(&s->map, 0);
-    if (t < 6.5 && !(first && first->at < 6.5 && t >= first->at)) return (Plan){ FORM_NAME, (int)(h % 6) };
-    int p = song_part_at(&s->map, t), kind = s->map.part[p].kind, n = A.cover ? 8 : 7;
-    double start = s->map.part[p].start, end = p + 1 < s->map.nparts ? s->map.part[p + 1].start : s->map.duration;
-    int pieces = (int)((end - start) / 26) + 1, piece = (int)((t - start) / ((end - start) / pieces));   /* a long part has more than one form */
-    return (Plan){ POOL[((unsigned)kind + h % 97 + (unsigned)piece * 3) % (unsigned)n], SKINS[((unsigned)kind + h / 7) % 6] };
+static int form_count(void) { return SWARM_FORMS + shapes_count(); }
+static const char *const FORM_NAMES[SWARM_FORMS] = { "Star", "Galaxy", "Ocean", "Knot", "Helix", "Flower", "Being", "Cover", "Name" };
+static const char *form_name(int form) { return form < SWARM_FORMS ? FORM_NAMES[form] : shapes_name(form - SWARM_FORMS); }
+
+static unsigned dice(unsigned *h) { *h ^= *h << 13, *h ^= *h >> 17, *h ^= *h << 5; return *h >> 3; }
+static unsigned song_hash(const Song *s) {
+    unsigned h = 2166136261u + Show.seed * 977u;
+    for (const char *c = s ? s->title : "Swarm"; *c; c++) h = (h ^ (unsigned char)*c) * 16777619u;
+    return h ? h : 1;
+}
+/* A form that the song did not have yet, from a group that is not `last`. */
+static int draw_form(unsigned *h, int *last, unsigned char *had, bool cover) {
+    int groups = shapes_groups(), form = FORM_STAR;
+    for (int tries = 0; tries < 60; tries++) {
+        int g = (int)(dice(h) % (unsigned)(groups + 2)), first = 0, n = 0;      /* two parts of the forms that are not from the library */
+        if (g > groups) g = groups;
+        if (g == *last) continue;
+        if (g == groups) form = (int)(dice(h) % (cover ? 8u : 7u));
+        else shapes_group(g, &first, &n), form = SWARM_FORMS + first + (int)(dice(h) % (unsigned)n);
+        if (had[form] && tries < 50) continue;
+        *last = g, had[form] = 1;
+        return form;
+    }
+    return form;
+}
+static int by_start(const void *a, const void *b) { double d = ((const Piece *)a)->at - ((const Piece *)b)->at; return d < 0 ? -1 : d > 0; }
+static void plan_show(const Song *s) {
+    unsigned h = song_hash(s), colours = h / 7;
+    static unsigned char had[2048];
+    memset(had, 0, sizeof had);
+    Show.n = 0;
+    int last = -1;
+    if (!s) {                                       /* no song: one after the other */
+        for (int i = 0; i < 300; i++) Show.piece[Show.n++] = (Piece){ i * 12.0, draw_form(&h, &last, had, false), i % 6 };
+        return;
+    }
+    double border[PIECES];
+    int nb = 0;
+    border[nb++] = 0;
+    for (int i = 0; i < s->map.ndrops; i++) border[nb++] = s->map.drop[i].at;    /* each drop changes the form */
+    int drops = nb;
+    for (int i = 1; i < s->map.nparts; i++) {
+        bool near = false;
+        for (int k = 0; k < drops; k++) near = near || fabs(border[k] - s->map.part[i].start) < 5;
+        if (!near) border[nb++] = s->map.part[i].start;
+    }
+    for (int i = 0; i < nb; i++) Show.piece[i].at = border[i];
+    qsort(Show.piece, (size_t)nb, sizeof Show.piece[0], by_start);
+    for (int i = 0; i < nb; i++) border[i] = Show.piece[i].at;
+    for (int i = 0; i < nb; i++) {
+        double end = i + 1 < nb ? border[i + 1] : s->map.duration, from = border[i];
+        int kind = s->map.part[song_part_at(&s->map, from + 0.1)].kind, pieces = (int)((end - from) / 12.5 + 0.5);
+        if (pieces < 1) pieces = 1;
+        for (int k = 0; k < pieces && Show.n < PIECES; k++) {
+            int form = draw_form(&h, &last, had, A.cover != 0);
+            Show.piece[Show.n++] = (Piece){ from + (end - from) * k / pieces, form, (int)(((unsigned)kind + colours) % 6) };
+        }
+    }
+}
+static Piece piece_at(const Song *s, double t) {
+    if (!Show.n) plan_show(s);
+    if (!s) t = fmod(t, Show.n * 12.0);
+    Piece p = Show.piece[0];
+    for (int i = 1; i < Show.n && Show.piece[i].at <= t; i++) p = Show.piece[i];
+    if (s && t < 6.5) {                             /* the name comes first, if no drop is there */
+        const SongDrop *first = song_next_drop(&s->map, 0);
+        if (!(first && first->at < 6.5 && t >= first->at)) p.form = FORM_NAME;
+    }
+    return p;
+}
+
+/* ---- the list of all shapes ------------------------------------------------------------------------------------- */
+
+static struct { bool open, focus; char find[64]; } L;
+
+static bool has_words(const char *name, const char *find) {
+    for (; *name; name++) {
+        int i = 0;
+        while (find[i] && name[i] && SDL_tolower(name[i]) == SDL_tolower(find[i])) i++;
+        if (!find[i]) return true;
+    }
+    return !find[0];
+}
+/* Gives the form that the user selects, or -1. */
+static int shape_list(float height, int now) {
+    static int row[1024];                           /* a form, or -1 - a group */
+    int n = 0, groups = shapes_groups(), chosen = -1, first_hit = -1;
+    for (int g = -1; g < groups; g++) {
+        int first = 0, count = SWARM_FORMS, head = n;
+        const char *name = g < 0 ? "Swarm" : shapes_group(g, &first, &count);
+        bool all = L.find[0] && has_words(name, L.find);
+        row[n++] = -1 - (g + 1);
+        for (int i = 0; i < count && n < 1000; i++) {
+            int form = g < 0 ? i : SWARM_FORMS + first + i;
+            if (all || has_words(form_name(form), L.find)) { row[n++] = form; if (first_hit < 0) first_hit = form; }
+        }
+        if (n == head + 1) n = head;
+    }
+    bare_column(.id = BARE_ID("shapes"), .position = BARE_ABSOLUTE, .x = 16, .y = 16, .width = 290, .height = height - 32, .pad = { 12, 12, 12, 12 }, .gap = 10, .radius = 14,
+                .color = BARE_RGBA(12, 12, 16, 225)) {
+        if (L.focus) bare_focus(BARE_ID("find")), L.focus = false;      /* before the field: Bare drops a focus that comes after it */
+        BareState f = bare_input(L.find, sizeof L.find, .id = BARE_ID("find"), .placeholder = bare_fmt("Search %d shapes", form_count()), .width = BARE_GROW);
+        if (f.changed) bare_scroll_to(BARE_ID("list"), -1, 0, true);
+        if (f.submitted) chosen = first_hit;
+        bare_column(.id = BARE_ID("list"), .width = BARE_GROW, .height = BARE_GROW, .scroll = BARE_SCROLL_Y) {
+            bare_visible(i, n, 30) {
+                if (row[i] < 0) {
+                    int first, count, g = -row[i] - 2;
+                    bare_row(.id = BARE_IDI("group", i), .width = BARE_GROW, .height = 30, .pad = { 8, 8, 0, 8 }) { bare_text(g < 0 ? "Swarm" : shapes_group(g, &first, &count), .size = 12.5f, .color = BARE_RGBA(255, 255, 255, 130)); }
+                } else if (bare_list_item(form_name(row[i]), row[i] == now, .id = BARE_IDI("shape", row[i]), .height = 30).clicked) chosen = row[i];
+            }
+            if (!n) bare_text("No shape has this name.", .size = 14, .color = BARE_RGBA(255, 255, 255, 150));
+        }
+    }
+    return chosen;
 }
 
 static float ease(float x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 
-static const char *const FORM_NAMES[SWARM_FORMS] = { "Star", "Galaxy", "Ocean", "Knot", "Helix", "Flower", "Being", "Cover", "Name" };
 static const char *const SKIN_NAMES[SWARM_SKINS] = { "Ember", "Deep sea", "Orchid", "Aurora", "Blood and ice", "Bone", "Cover" };
 static const int SIDES[4][2] = { { 512, 512 }, { 1024, 1024 }, { 2048, 1024 }, { 2048, 2048 } };
 static const char *const COUNTS[4] = { "260,000 particles", "1 million particles", "2 million particles", "4 million particles" };
@@ -279,7 +386,7 @@ static void label(const char *words, float size, float alpha) {
 
 int main(int argc, char **argv) {
     (void)argv;
-    int wargc = 0, width = 1280, height = 720, count = 1, form = -1, skin = -1;
+    int wargc = 0, width = 1280, height = 720, count = 1, form = -1, skin = -1, build = -1;
     PlatChar **wargv = plat_args(&wargc);
     double at = 0;
     bool stats = false;
@@ -294,13 +401,18 @@ int main(int argc, char **argv) {
         else if (!strcmp(key, "silent")) A.silent = true;
         else if (!strcmp(key, "stats")) stats = true;
         else if (!strcmp(key, "volume")) A.volume = (float)atoi(arg + value) / 100, A.volume = A.volume < 0 ? 0 : A.volume > 1 ? 1 : A.volume;
-        else if (!strcmp(key, "form")) form = atoi(arg + value) - 1;
+        else if (!strcmp(key, "build")) build = atoi(arg + value) - 1;
+        else if (!strcmp(key, "form")) {
+            form = atoi(arg + value) - 1;
+            for (char *c = arg + value; *c; c++) if (*c == '_') *c = ' ';
+            for (int k = 0; form < 0 && k < form_count(); k++) if (!SDL_strcasecmp(form_name(k), arg + value)) form = k;
+        }
         else if (!strcmp(key, "skin")) skin = atoi(arg + value) - 1;
         else if (!strcmp(key, "count")) count = atoi(arg + value) - 1;
         else if (!strcmp(key, "size")) sscanf(arg + value, "%dx%d", &width, &height);
         else file = wargv[i];
     }
-    if (form >= SWARM_FORMS) form = -1;
+    if (form >= form_count()) form = -1;
     if (skin >= SWARM_SKINS) skin = -1;
     if (count < 0 || count > 3) count = 1;
     if (!bare_window_with(.width = width, .height = height, .title = "Swarm")) return 1;
@@ -318,9 +430,9 @@ int main(int argc, char **argv) {
     vis_opts_defaults(&opt);
     VisClock clock = { 0 };
     double moved = 0, began = -1, last_t = 0, still = 0, slow = 0, slowest = 0;
-    float yaw = 0, pitch = 0, far = 1, loud = 0.5f, pull = 0, hint = 12;
-    int nslow = 0, plan_form = FORM_STAR, plan_skin = 1;
-    bool help = false, full = false, was_pressed = false;
+    float yaw = 0, pitch = 0, far = 1, loud = 0.5f, pull = 0, hint = 12, named = 0;
+    int nslow = 0, plan_form = FORM_STAR, plan_skin = 1, next_form = FORM_STAR;
+    bool help = false, full = false, turn_full = false, was_pressed = false;
     BareVec2 mouse_was = { 0, 0 };
     Song *playing = NULL;
     while (bare_frame()) {
@@ -341,17 +453,26 @@ int main(int argc, char **argv) {
             A.cursor = (int)(at * VIS_RATE);
             SDL_UnlockMutex(A.lock);
             vis_clock_jump(&clock, at);
-            plan_form = FORM_NAME;
+            plan_form = FORM_NAME, Show.n = 0;
         }
 
         /* The keys. */
         double jump = 0;
+        bool typing = L.open && (L.focus || bare_focused() == BARE_ID("find"));   /* the keys go to the search field */
+        int first_form = form;
+        if (L.open && bare_key_pressed(BARE_KEY_ESCAPE)) L.open = false, bare_focus(0);
+        else if (full && bare_key_pressed(BARE_KEY_ESCAPE)) turn_full = true;
+        if (!typing) {
         if (bare_key_pressed(BARE_KEY_SPACE)) A.paused = !A.paused;
         if (bare_key_pressed(BARE_KEY_LEFT)) jump = -5;
         if (bare_key_pressed(BARE_KEY_RIGHT)) jump = 5;
         if (bare_key_pressed(BARE_KEY_H)) help = !help;
         if (bare_key_pressed(BARE_KEY_A)) form = -1, skin = -1, yaw = pitch = 0, far = 1;
         if (bare_key_pressed(BARE_KEY_C)) skin = (skin < 0 ? plan_skin : skin) + 1, skin = skin >= SWARM_SKINS - !A.have_colours ? 0 : skin;
+        if (bare_key_pressed(BARE_KEY_N)) form = ((form < 0 ? swarm_gpu_form() : form) + 1) % form_count();
+        if (bare_key_pressed(BARE_KEY_B)) form = ((form < 0 ? swarm_gpu_form() : form) + form_count() - 1) % form_count();
+        if (bare_key_pressed(BARE_KEY_R)) Show.seed++, Show.n = 0, form = -1, named = 2.5f;
+        if (bare_key_pressed(BARE_KEY_L)) L.open = !L.open, L.focus = L.open, L.find[0] = 0;
         if (bare_key_pressed(BARE_KEY_P)) count = (count + 1) % 4;
         for (int i = 0; i < SWARM_FORMS; i++) if (bare_key_pressed((BareKey)(BARE_KEY_1 + i))) form = i;
         if (bare_key_pressed(BARE_KEY_UP) || bare_key_pressed(BARE_KEY_DOWN)) {
@@ -359,7 +480,11 @@ int main(int argc, char **argv) {
             A.volume = A.volume < 0 ? 0 : A.volume > 1 ? 1 : A.volume;
             if (A.stream) SDL_SetAudioStreamGain(A.stream, A.volume);
         }
-        if (bare_key_pressed(BARE_KEY_F) || bare_key_pressed(BARE_KEY_F11) || (full && bare_key_pressed(BARE_KEY_ESCAPE))) {
+        if (bare_key_pressed(BARE_KEY_F)) turn_full = true;
+        }
+        if (form != first_form) named = 2.5f;
+        if (turn_full || bare_key_pressed(BARE_KEY_F11)) {
+            turn_full = false;
             int n = 0;
             SDL_Window **all = SDL_GetWindows(&n);
             full = !full;
@@ -405,17 +530,23 @@ int main(int argc, char **argv) {
         loud += ((on ? 0.25f + 0.75f * power : 0.1f) - loud) * (1 - expf(-dt * 1.5f));
 
         /* The plan of the song. */
-        float hole = 0, since = 100, force = 0;
+        float hole = 0, since = 100, force = 0, punch = 0;
+        int builds = 0, burst = 0;
         if (s) {
-            Plan p = plan_at(s, t);
-            plan_form = p.form, plan_skin = p.skin;
+            Piece p = piece_at(s, t);
+            plan_form = p.form, plan_skin = p.skin, next_form = piece_at(s, t + 4).form;
             const SongDrop *next = song_next_drop(&s->map, t), *last = song_last_drop(&s->map, t);
             if (next && next->force > 0.3f && on) hole = ease(1 - (float)(next->at - t) / 1.9f);
-            if (last) since = (float)(t - last->at), force = last->force;
+            if (last) since = (float)(t - last->at), force = last->force, punch = last->punch;
+            /* What comes before a drop, and how it explodes: each drop of a song has its own. */
+            unsigned h = song_hash(s);
+            if (next) builds = (int)((h / 11 + (unsigned)(next - s->map.drop) * (3 + h % 2 * 2)) % BUILD_KINDS);
+            if (last) burst = (int)((h / 5 + (unsigned)(last - s->map.drop) * 2) % 5);
+            if (build >= 0) builds = build % BUILD_KINDS;
             if (since > 20) force = 0;
         } else {
-            static const int SHOW[] = { FORM_STAR, FORM_BEING, FORM_GALAXY, FORM_FLOWER, FORM_KNOT };
-            plan_form = SHOW[(int)(bare_time() / 14) % 5], plan_skin = 1 + (int)(bare_time() / 14) % 4;
+            Piece p = piece_at(NULL, bare_time());
+            plan_form = p.form, plan_skin = p.skin, next_form = piece_at(NULL, bare_time() + 4).form;
         }
 
         bare_stack(.width = BARE_GROW, .height = BARE_GROW) {
@@ -434,7 +565,7 @@ int main(int argc, char **argv) {
             SwarmIn in = {
                 .w = (int)(size.x * scale + 0.5f), .h = (int)(size.y * scale + 0.5f), .side_x = SIDES[count][0], .side_y = SIDES[count][1],
                 .dt = speed_dt, .time = moved, .level = audio.level, .peak = audio.peak, .bass = audio.bass, .kick = audio.kick, .beat = audio.beat,
-                .loud = loud, .treble = treble, .form = form >= 0 ? form : plan_form, .fast = since < 1.5f && force > 0.3f, .again = again,
+                .loud = loud, .treble = treble, .form = form >= 0 ? form : plan_form, .next = form >= 0 ? (form + 1) % form_count() : next_form, .wait = A.silent, .quick = named > 0, .build = builds, .burst = burst, .punch = punch, .fast = since < 1.5f && force > 0.3f, .again = again,
                 .seed = s ? (float)(strlen(s->title) % 17) : 3, .hole = hole, .since = since, .force = force, .yaw = yaw, .pitch = pitch, .far = far,
                 .mouse_x = m.x / fmaxf(size.x, 1) * 2 - 1, .mouse_y = 1 - m.y / fmaxf(size.y, 1) * 2, .pull = pull, .skin = skin_now,
                 .cover_colours = A.have_colours ? (const float (*)[3])A.cover_colours : NULL, .cover = A.cover,
@@ -442,23 +573,30 @@ int main(int argc, char **argv) {
             A.send_words = false;
             BareImage picture = in.w > 3 && in.h > 3 ? swarm_gpu_frame(&in) : 0;
             if (picture) bare_box(.position = BARE_ABSOLUTE, .x = 0, .y = 0, .width = size.x, .height = size.y, .image = picture, .passthrough = true);
-            hint -= dt, A.message_for -= dt;
-            float shown = ease(hint), low = size.y - 76;
+            if (L.open) {
+                int pick = shape_list(size.y, in.form);
+                if (pick >= 0) form = pick, named = 2.5f;
+            }
+            hint -= dt, A.message_for -= dt, named -= dt;
+            float shown = ease(hint), low = size.y - 90;
             bool loading = plat_atomic_get(&A.loading) != 0;
-            if (!picture || !s || loading || bare_files_over() || help || A.message_for > 0 || (shown > 0.01f && !A.silent))
-                bare_column(.position = BARE_ABSOLUTE, .x = 0, .y = help ? size.y * 0.5f - 130 : low, .width = size.x, .align = BARE_CENTER, .gap = 6, .passthrough = true) {
+            if (!picture || !s || loading || bare_files_over() || help || A.message_for > 0 || named > 0 || (shown > 0.01f && !A.silent))
+                bare_column(.position = BARE_ABSOLUTE, .x = 0, .y = help ? size.y * 0.5f - 145 : low, .width = size.x, .align = BARE_CENTER, .passthrough = true)
+                bare_column(.align = BARE_CENTER, .gap = 6, .pad = { 14, 22, 14, 22 }, .radius = 14, .color = BARE_RGBA(8, 8, 12, help ? 190 : 0), .passthrough = true) {
                     if (!picture) label("Swarm needs a graphics card with compute shaders.", 18, 0.9f);
                     else if (A.message_for > 0) label(A.message, 18, 0.9f);
                     else if (loading) label("Swarm listens to the whole song first...", 18, 0.85f);
                     else if (help) {
-                        label(bare_fmt("%s, %s, %s", FORM_NAMES[in.form], SKIN_NAMES[in.skin], COUNTS[count]), 20, 0.95f);
+                        label(bare_fmt("%s, %s, %s", form_name(in.form), SKIN_NAMES[in.skin], COUNTS[count]), 20, 0.95f);
                         label("Drag: turn    Wheel: zoom    Right drag: pull the particles (Shift: push)", 15, 0.8f);
-                        label("1 to 9: form    C: colors    A: the song decides again    P: number of particles", 15, 0.8f);
+                        label(bare_fmt("N and B: next and previous of %d shapes    L: list of shapes    1 to 9: the first shapes", form_count()), 15, 0.8f);
+                        label("A: the song selects the shapes    R: new shapes for this song    C: colors    P: number of particles", 15, 0.8f);
                         label("Space: pause    Left and Right: 5 seconds    Up and Down: volume    F: full screen", 15, 0.8f);
                         if (s) label(bare_fmt("%.0f of %.0f seconds    %d parts    %d drops", t, s->map.duration, s->map.nparts, s->map.ndrops), 15, 0.6f);
                         label(bare_fmt("%.0f frames a second", dt > 0 ? 1 / (double)dt : 0), 15, 0.6f);
-                    } else if (!s) label("Drop a song here. H shows the keys.", 18, 0.85f);
-                    else label("H shows the keys. Hold the right mouse button to pull the particles.", 15, 0.7f * shown);
+                    } else if (named > 0) label(form_name(form >= 0 ? form : in.form), 22, 0.95f * ease(named * 2));
+                    else if (!s) label("Drop a song here. H shows the keys.", 18, 0.85f);
+                    else label("L lists the shapes. H shows the keys. Hold the right mouse button to pull the particles.", 15, 0.7f * shown);
                 }
         }
         slow += dt, nslow++;
@@ -468,9 +606,10 @@ int main(int argc, char **argv) {
             if (s && told != s) {
                 told = s;
                 for (int i = 0; i < s->map.nparts; i++) printf("part %.1f kind %d\n", (double)s->map.part[i].start, s->map.part[i].kind);
-                for (int i = 0; i < s->map.ndrops; i++) printf("drop %.2f\n", (double)s->map.drop[i].at);
+                for (int i = 0; i < s->map.ndrops; i++) printf("drop %.2f force %.2f punch %.2f\n", (double)s->map.drop[i].at, (double)s->map.drop[i].force, (double)s->map.drop[i].punch);
+                for (int i = 0; i < Show.n; i++) printf("piece %.1f %s\n", Show.piece[i].at, form_name(Show.piece[i].form));
             }
-            printf("t=%.2f fps=%.0f slowest_ms=%.1f form=%s hole=%.2f parts=%d drops=%d\n", t, nslow / slow, slowest * 1000, FORM_NAMES[form >= 0 ? form : plan_form], (double)hole,
+            printf("t=%.2f fps=%.0f slowest_ms=%.1f form=%s hole=%.2f parts=%d drops=%d\n", t, nslow / slow, slowest * 1000, form_name(swarm_gpu_form()), (double)hole,
                    s ? s->map.nparts : 0, s ? s->map.ndrops : 0);
             fflush(stdout);
             slow = slowest = 0, nslow = 0;

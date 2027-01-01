@@ -50,7 +50,7 @@ void main() {
     float k = view.z * view.y * 0.5;
     vec2 at = vec2(e.x, -e.y) / e.z * k + view.xy * 0.5, was = vec2(e0.x, -e0.y) / e0.z * k + view.xy * 0.5;
     uint uid = uint(id);
-    float own = rnd(uid, 5u), ear = rnd(uid, 3u);
+    float own = rnd(uid, 5u), ear = floor(P.w / 16.0) / 250.0;
     float r0 = misc.x * (0.6 + 0.9 * own * own) * k / e.z, soft = abs(e.z - lens.x) / e.z * lens.y * k / lens.x;
     soft = min(soft, view.y * 0.016);
     float r = sqrt(max(r0 * r0, 0.45) + soft * soft), len = min(length(at - was), view.y * 0.12);
@@ -61,7 +61,7 @@ void main() {
         gain /= keep;
     }
     vec2 light = unpackHalf2x16(floatBitsToUint(V.w));
-    float speed = length(V.xyz), hot = P.w;
+    float speed = length(V.xyz), hot = mod(P.w, 16.0);
     vec3 tint = palette(ear * 0.72 + 0.10 * own + 0.10 * min(speed, 3.0) + 0.16 * min(hot, 1.5));
     if (c0.w > 0.0) tint = mix(tint, textureLod(u_cover, (vec2(px) + 0.5) / vec2(side), 0.0).rgb * 1.5, c0.w);
     vec3 col = tint * (0.045 + 1.25 * light.x * c1.w) + mix(tint, c1.rgb, 0.35) * light.y * c2.w;

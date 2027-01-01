@@ -11,6 +11,8 @@
 
 #include "swarm.h"
 #include "swarm_shaders.h"
+#include "shapes.h"
+#include "../../src/plat/plat.h"
 
 enum { GRID = 96, ROWS = 160, LEVELS = 6 };
 #define WORLD_W (12 * GRID)
@@ -24,10 +26,15 @@ static struct {
     int sx, sy, w, h, now, row, nwords;
     bool failed, fresh;
     int form, old;
-    float change, rate, row_wait, focus, far, kick_zoom;
+    float change, held, rate, row_wait, focus, far, kick_zoom;
     float skin[4][3];
     uint32_t frame;
+    /* Shapes: the old one, the new one and the next one. A worker makes the points, and some frames send them to the graphics card. */
+    struct Slot { BareBuffer points; int shape; bool ready; ShapeStyle style; float pitch, far; bool flat; } slot[3];
+    int wanted;
 } S;
+static struct { PlatThread *thread; PlatAtomic state; int shape; Cloud cloud; int to, sent; } J;   /* state: 0 nothing, 1 works, 2 the points are here */
+enum { ONE_FRAME = 1 << 20 };
 
 /* The colours from bass to treble. They are light: 1 is not the limit. */
 static const float SKIN[SWARM_SKINS][4][3] = {
@@ -46,6 +53,58 @@ static const float SWING[SWARM_FORMS] = { 6.3f, 6.3f, 0.45f, 6.3f, 0.55f, 6.3f, 
 
 static float clampf(float x, float a, float b) { return x < a ? a : x > b ? b : x; }
 
+static unsigned make_shape(void *arg) {
+    (void)arg;
+    if (!shapes_make(J.shape, &J.cloud)) J.cloud.n = 0;
+    plat_atomic_set(&J.state, 2);
+    return 0;
+}
+static struct Slot *slot_of(int form) {
+    for (int i = 0; i < 3; i++) if (form >= SWARM_FORMS && S.slot[i].ready && S.slot[i].shape == form - SWARM_FORMS) return &S.slot[i];
+    return NULL;
+}
+static void end_job(void) {
+    if (J.thread) plat_thread_join(J.thread, 20000), plat_thread_free(J.thread);
+    shapes_free(&J.cloud);
+    J.thread = NULL, plat_atomic_set(&J.state, 0);
+}
+/* Gets the points of a form ready. wait: in this call. */
+static void prepare(int form, bool wait) {
+    for (;;) {
+        bool need = form >= SWARM_FORMS && !slot_of(form);
+        if (plat_atomic_get(&J.state) == 0 && need) {
+            J.shape = form - SWARM_FORMS, J.to = -1, J.sent = 0;
+            plat_atomic_set(&J.state, 1);
+            J.thread = plat_thread_start(make_shape, NULL);
+            if (!J.thread) { plat_atomic_set(&J.state, 0); return; }
+        }
+        if (plat_atomic_get(&J.state) == 2) {
+            if (J.cloud.n <= 0) { end_job(); return; }
+            if (J.to < 0)                               /* a place that is not on the screen */
+                for (int i = 0; i < 3; i++) if (!S.slot[i].ready || (S.slot[i].shape != S.form - SWARM_FORMS && (S.slot[i].shape != S.old - SWARM_FORMS || S.change >= 1))) { J.to = i; break; }
+            if (J.to >= 0) {
+                struct Slot *s = &S.slot[J.to];
+                s->ready = false;
+                if (!s->points) s->points = bare_buffer(SHAPE_POINTS * (int)sizeof(ShapePoint), NULL);
+                int all = J.cloud.n * (int)sizeof(ShapePoint), n = all - J.sent > ONE_FRAME && !wait ? ONE_FRAME : all - J.sent;
+                bare_buffer_update(s->points, J.sent, (const char *)J.cloud.p + J.sent, n);
+                J.sent += n;
+                if (J.sent == all) {
+                    s->shape = J.shape, s->style = J.cloud.style, s->pitch = J.cloud.pitch, s->far = J.cloud.far, s->flat = J.cloud.flat, s->ready = true;
+                    end_job();
+                    if (wait && !slot_of(form) && form >= SWARM_FORMS) continue;
+                }
+            }
+        }
+        if (!wait || slot_of(form) || form < SWARM_FORMS) return;
+        plat_sleep(2);
+    }
+}
+static float far_of(int form) { const struct Slot *s = slot_of(form); return form < SWARM_FORMS ? FAR[form] : s ? s->far : 5.2f; }
+static float pitch_of(int form) { const struct Slot *s = slot_of(form); return form < SWARM_FORMS ? PITCH[form] : s ? s->pitch : 0.2f; }
+static float swing_of(int form) { const struct Slot *s = slot_of(form); return form < SWARM_FORMS ? SWING[form] : s && s->flat ? 0.55f : 6.3f; }
+int swarm_gpu_form(void) { return S.form; }
+
 static void drop(BareImage *i) { if (*i) bare_image_free(*i); *i = 0; }
 
 static bool make(const SwarmIn *in) {
@@ -59,7 +118,8 @@ static bool make(const SwarmIn *in) {
         S.field = bare_canvas(.width = WORLD_W, .height = WORLD_H, .format = BARE_RGBA16F, .storage = true);
         static const uint8_t grey[16] = { 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255 };
         S.blank = bare_image_from_pixels(2, 2, grey);
-        S.form = S.old = in->form, S.change = 1, S.far = FAR[in->form], S.focus = S.far;
+        S.form = S.old = in->form < SWARM_FORMS ? in->form : FORM_GALAXY, S.change = 1, S.far = far_of(S.form), S.focus = S.far;
+        S.slot[0].points = bare_buffer(SHAPE_POINTS * (int)sizeof(ShapePoint), NULL);
         memcpy(S.skin, SKIN[clampf((float)in->skin, 0, SWARM_SKINS - 1) > 0 ? in->skin : 0], sizeof S.skin);
     }
     if (!S.move || !S.gas || !S.clear || !S.points || !S.fog || !S.down || !S.up || !S.final || !S.grid || !S.sound || !S.words || !S.field || !S.blank) return false;
@@ -91,6 +151,8 @@ static bool make(const SwarmIn *in) {
 }
 
 void swarm_gpu_free(void) {
+    end_job();
+    for (int i = 0; i < 3; i++) if (S.slot[i].points) bare_buffer_free(S.slot[i].points);
     for (int i = 0; i < 2; i++) drop(&S.pos[i]), drop(&S.vel[i]);
     for (int i = 0; i < LEVELS; i++) drop(&S.glow[i]);
     drop(&S.field), drop(&S.blank), drop(&S.scene), drop(&S.mist), drop(&S.out);
@@ -126,26 +188,32 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
         S.nwords = in->nwords;
         if (S.nwords > 0) bare_buffer_update(S.words, 0, in->words, S.nwords * 16);
     }
-    if (in->form != S.form) S.old = S.form, S.form = in->form, S.change = 0;
+    prepare(in->form, in->wait);
+    bool here = in->form < SWARM_FORMS || slot_of(in->form);
+    if (here) prepare(in->next, false);
+    if (in->form != S.form && here) S.old = S.form, S.form = in->form, S.change = 0;
     if (in->again) S.old = FORM_GALAXY, S.change = 0;
-    if (S.change == 0) S.rate = in->fast ? 1 / 1.1f : 1 / 3.0f;
+    if (S.change == 0) S.held = 0;
+    S.held += dt;
+    if (S.change == 0) S.rate = in->fast ? 1 / 1.1f : in->quick ? 1 / 1.5f : 1 / 3.0f;
     S.change = fminf(S.change + dt * S.rate, 1);
     send_sound(in);
 
     /* The camera. */
-    float smooth = 1 - expf(-dt * 1.6f), swing = SWING[S.form];
-    S.far += (FAR[S.form] * (1 - 0.14f * in->hole) - S.far) * smooth;
+    float smooth = 1 - expf(-dt * 1.6f), swing = swing_of(S.form);
+    S.far += (far_of(S.form) * (1 - 0.14f * in->hole) - S.far) * smooth;
     S.kick_zoom += (in->kick - S.kick_zoom) * (1 - expf(-dt * 22));
-    float auto_yaw = swing > 6 ? t * 0.11f : swing * sinf(t * 0.17f);
+    float auto_yaw = S.form >= SWARM_FORMS && swing > 6 ? 0.35f + S.held * 0.13f : swing > 6 ? t * 0.11f : swing * sinf(t * 0.17f);
     static float yaw, pitch;
-    if (S.fresh) yaw = auto_yaw, pitch = PITCH[S.form];
+    if (S.fresh) yaw = auto_yaw, pitch = pitch_of(S.form);
     float dy = remainderf(auto_yaw - yaw, 6.2831853f);
     yaw += dy * smooth;
-    pitch += (PITCH[S.form] + 0.10f * sinf(t * 0.13f) - pitch) * smooth;
+    pitch += (pitch_of(S.form) + 0.10f * sinf(t * 0.13f) - pitch) * smooth;
     float ya = yaw + in->yaw, pi = clampf(pitch + in->pitch, -1.5f, 1.5f);
+    float boom = in->force * (0.15f + 0.95f * in->punch * in->punch);
     float aspect = (float)S.w / (float)S.h, fit = aspect < 1.25f ? 1.25f / aspect : 1;
-    float far = S.far * in->far * fit * (1 - 0.035f * S.kick_zoom) * (1 + 0.10f * in->force * expf(-in->since * 2.0f));
-    float shake = in->force * expf(-in->since * 3.2f) * 0.05f;
+    float far = S.far * in->far * fit * (1 - 0.035f * S.kick_zoom) * (1 + 0.16f * boom * expf(-in->since * 2.0f));
+    float shake = boom * expf(-in->since * 3.2f) * 0.05f;
     float back[3] = { cosf(pi) * sinf(ya), sinf(pi), cosf(pi) * cosf(ya) }, right[3] = { cosf(ya), 0, -sinf(ya) };
     float up[3] = { back[1] * right[2] - back[2] * right[1], back[2] * right[0] - back[0] * right[2], back[0] * right[1] - back[1] * right[0] };
     float eye[3];
@@ -158,16 +226,21 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
     for (int i = 0; i < 3; i++) ray[i] = right[i] * in->mouse_x * aspect + up[i] * in->mouse_y - back[i] * lens;
     float rl = sqrtf(ray[0] * ray[0] + ray[1] * ray[1] + ray[2] * ray[2]);
     float gas_one = 0.02f * part;
-    const float mv[7][4] = {
+    float mv[17][4] = {
         { (float)S.sx, (float)S.sy, dt, t }, { (float)S.old, (float)S.form, S.change, in->seed }, { in->bass, in->kick, in->beat, in->loud },
-        { in->hole, in->since, in->force, 0 }, { eye[0], eye[1], eye[2], mouse_force }, { ray[0] / rl, ray[1] / rl, ray[2] / rl, (float)S.row },
-        { (float)S.nwords, in->treble, S.fresh ? 1.0f : 0.0f, 0 } };
+        { in->hole, in->since, in->force, (float)(in->build + 16 * in->burst) }, { eye[0], eye[1], eye[2], mouse_force }, { ray[0] / rl, ray[1] / rl, ray[2] / rl, (float)S.row },
+        { (float)S.nwords, in->treble, S.fresh ? 1.0f : 0.0f, in->punch } };
+    const struct Slot *was = slot_of(S.old), *is = slot_of(S.form);
+    if (was) memcpy(mv[7], &was->style, sizeof was->style);
+    if (is) memcpy(mv[12], &is->style, sizeof is->style);
+    BareBuffer none = S.slot[0].points;
+    float bends = in->build == BUILD_HOLE ? in->hole : 0;        /* only the black hole bends the light */
     const float gp[4] = { sun0[0], sun0[1], sun0[2], gas_one };
     BareImage cover = in->cover ? in->cover : S.blank;
     int from = S.now, to = S.now ^ 1;
     if (dt > 0 || S.fresh) {
         bare_compute(.shader = S.clear, .rw_buffers = { S.grid }, .groups = { GRID * GRID * GRID * 2 / 256, 1, 1 });
-        bare_compute(.shader = S.move, .inputs = { S.pos[from], S.vel[from], S.field, cover }, .buffers = { S.sound, S.words },
+        bare_compute(.shader = S.move, .inputs = { S.pos[from], S.vel[from], S.field, cover }, .buffers = { S.sound, S.words, was ? was->points : none, is ? is->points : none },
                      .outputs = { S.pos[to], S.vel[to] }, .rw_buffers = { S.grid }, BARE_PARAMS(mv));
         bare_compute(.shader = S.gas, .buffers = { S.grid }, .outputs = { S.field }, BARE_PARAMS(gp));
         S.now = to;
@@ -183,7 +256,7 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
     float quiet = 1 - in->loud, focus = far - 0.55f - 0.25f * sinf(t * 0.21f);
     S.focus += (focus - S.focus) * (1 - expf(-dt * 3));
     float from_cover = S.form == FORM_COVER && in->cover ? S.change : S.old == FORM_COVER && in->cover ? 1 - S.change : 0;
-    float dark = 1 - 0.55f * in->hole;
+    float dark = 1 - (in->build == BUILD_HOLE ? 0.55f : 0.20f) * in->hole;
     const float pt[10][4] = {
         { right[0], right[1], right[2], eye[0] }, { up[0], up[1], up[2], eye[1] }, { back[0], back[1], back[2], eye[2] },
         { (float)S.w, (float)S.h, lens, (float)S.sx },
@@ -192,7 +265,7 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
         { S.skin[1][0], S.skin[1][1], S.skin[1][2], dark * (0.85f + 0.35f * in->loud) },
         { S.skin[2][0], S.skin[2][1], S.skin[2][2], (1.5f + 5.0f * in->bass * in->bass + 4.0f * in->kick) * dark },
         { S.skin[3][0], S.skin[3][1], S.skin[3][2], 1.5f * dark },
-        { 0.0052f * powf(part, 0.35f), in->hole, 0, 0 } };
+        { 0.0052f * powf(part, 0.35f), bends, 0, 0 } };
     bare_draw(.target = S.scene, .shader = S.points, .inputs = { S.pos[S.now], S.vel[S.now], cover }, .vertex_count = 4, .strip = true,
               .instance_count = S.sx * S.sy, .blend = BARE_BLEND_ADD, .clear = true, .clear_color = { 0, 0, 0, 1 }, BARE_PARAMS(pt));
     const float fg[7][4] = {
@@ -216,11 +289,11 @@ BareImage swarm_gpu_frame(const SwarmIn *in) {
         bare_pass(.target = S.glow[i - 1], .shader = S.up, .inputs = { S.glow[i] }, .blend = BARE_BLEND_ADD, BARE_PARAMS(k));
     }
     uint32_t n = S.frame * 2654435761u;
-    float flash = in->force * expf(-in->since * 5.0f);
+    float flash = boom * expf(-in->since * 5.0f);
     const float fin[4][4] = {
         { (float)S.w, (float)S.h, 0.13f + 0.10f * flash, 1.15f * (1 + 1.1f * flash) },
         { S.skin[0][0] * 0.006f + 0.0012f, S.skin[0][1] * 0.006f + 0.0012f, S.skin[0][2] * 0.006f + 0.0020f, 0.010f + 0.05f * flash },
-        { 0.5f, 0.5f, in->since * 0.95f, in->force * expf(-in->since * 2.2f) },
+        { 0.5f, 0.5f, in->since * (0.45f + 0.55f * in->punch), boom * expf(-in->since * 2.2f) },
         { (float)(n & 63u), (float)(n >> 6 & 63u) } };
     bare_pass(.target = S.out, .shader = S.final, .inputs = { S.scene, S.glow[0], S.mist, bare_blue_noise(), S.glow[LEVELS - 1] }, BARE_PARAMS(fin));
     return S.out;

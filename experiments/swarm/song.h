@@ -18,6 +18,7 @@ typedef struct SongPart {
 typedef struct SongDrop {
     double at;         /* seconds */
     float force;       /* 0 to 1 */
+    float punch;       /* 0 to 1: 1 only for a drop that hits very hard in this song and by itself. It sets the size and the speed of the explosion */
 } SongDrop;
 
 typedef struct SongMap {
