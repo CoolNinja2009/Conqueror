@@ -1,0 +1,7 @@
+# args: --picker open --dir {files}
+# A command of the main window tells why it does not run, and the folder stays.
+key ctrl+l
+type ":clean"
+key enter
+expect text "Open Conqueror to use this. It isn't available in a file dialog."
+expect row "notes.txt"

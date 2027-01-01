@@ -138,6 +138,18 @@ void app_toast(const char *fmt, ...) {
     bare_wake_in(2.6f);
 }
 
+/* The files that the user copied, moved, deleted or packed in the dialog of another app. The window is hidden now. A question can't
+ * be asked any more, so a job that needs an answer stops there. */
+static void picker_finish_work(void) {
+    while (ui_xfer_busy() || ui_ops_busy() || ui_arc_busy()) {
+        ui_xfer_update();
+        ui_ops_update();
+        ui_arc_update();
+        if (ui_xfer_sheet_open() || ui_ops_sheet_open() || ui_arc_sheet_open()) return;
+        plat_sleep(15);
+    }
+}
+
 void app_show_files(void) {
     ui_download_show(false);
     ui_coder_show(false);
@@ -155,6 +167,10 @@ static void insert_tab(Tab *t, bool activate) {
 }
 
 void app_new_tab(LocKind kind, const wchar_t *path, bool activate) {
+    if (picker_active() && app.tab_count) {   /* a file dialog has no tab strip: a second tab would hide the first one */
+        if (activate) tab_go(active_tab(), kind, path, NULL);
+        return;
+    }
     if (app.tab_count >= MAX_TABS) { app_toast("You have %d tabs open. Close one first.", MAX_TABS); return; }
     Tab *t = tab_new(kind, path);
     if (!t) return;
@@ -947,6 +963,7 @@ static void frame(void) {
     ui_nav_frame();
     settings_follow_system();
     if (picker_active()) {
+        ui_arc_update();
         for (int i = 0; i < app.tab_count; i++) tab_update(app.tabs[i]);
         ui_dnd_frame();
         ui_ops_update();
@@ -1408,6 +1425,7 @@ int main(void) {
     media_tools_quit();             /* before setup: it replaces the archive program that unpacks them */
     if (!picker_active() && ui_update_at_quit()) ready = false;
     if (ready) plat_spare_start();
+    if (picker.pipe) picker_finish_work();   /* the app has its file: a copy or a delete of the user goes on to its end */
     ui_xfer_quit();                 /* a copy stops, without a partial file */
     if (!picker_active()) {
         ui_workspace_quit();        /* the open workspace keeps the tabs of now, before they are freed */

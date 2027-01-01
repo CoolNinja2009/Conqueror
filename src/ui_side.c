@@ -583,7 +583,7 @@ void ui_sidebar(void) {
     }
     to[SIDE_TOOLS] = n;
     int bin_at = -1;        /* the Recycle Bin view (ui_safety.c), in place of the folder of the tab */
-    if (side_on(SIDE_BIN)) {
+    if (!picking && side_on(SIDE_BIN)) {
         bin_at = n;
         items[n++] = (Item){ BARE_ID("side_bin"), LOC_HOME, NULL, W_BIN, IC_DELETE, 0, 0, true, -1, .bin = true, .view = UC_RECYCLE,
                              .hide = SIDE_BIN + 1 };
@@ -689,7 +689,8 @@ void ui_sidebar(void) {
                 SidePart p = order[k];
                 int g = (int)p;
                 bool inside = sel >= from[g] && sel < to[g], empty = from[g] == to[g], open = false;
-                if (!side_on(p) || (p == SIDE_RECENT && !R.n) || (p == SIDE_SMART && !smart_count()) || (p == SIDE_TOOLS && empty)) continue;
+                if (!side_on(p) || (p == SIDE_RECENT && !R.n) || (p == SIDE_SMART && !smart_count()) || (p == SIDE_TOOLS && empty) ||
+                    (picking && p == SIDE_NETWORK)) continue;   /* an app gets no file from a server or a paired device */
                 if (p == SIDE_PINNED) {
                     /* Always there, also with no pins: folders dropped on it are pinned at the top */
                     bare_column(.id = BARE_ID("side_pinned_head"), .width = BARE_GROW, .animate = L.fast) {

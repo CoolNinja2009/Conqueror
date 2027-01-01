@@ -399,15 +399,8 @@ const void *plat_shell_app_data(int id, int *size) {
 
 /* ---- the window's icon -------------------------------------------------------------------------------------- */
 
-static BOOL CALLBACK main_window(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
 bool plat_shell_window_icon(int id) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), main_window, (LPARAM)&w);
+    HWND w = win_main_window();
     if (!w) return false;
     /* LoadImageW picks the nearest size in the icon group for the window's DPI. Keep each icon: the window
      * uses it until another WM_SETICON, and the next call can need it again. */

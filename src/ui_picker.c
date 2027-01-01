@@ -282,14 +282,21 @@ static void footer(Tab *t, bool pressed) {
     static uint64_t prev;
     static unsigned nav;
     static int count;
+    static char taken[NAME_MAX_U8];   /* the name in the field came from this item */
     static bool first = true, arrived, chosen;   /* chosen: the user selected something in the list after the last paste */
     Picker *p = &picker;
     bool folder = p->mode == PICK_FOLDER;
+    if (taken[0] && !p->edited && nav == t->nav && prev == t->focus && t->sel.count == 1) {   /* the user renamed the selected item */
+        int pos = tab_find(t, t->focus);
+        const FsEntry *e = pos >= 0 ? tab_at(t, pos) : NULL;
+        if (e && (strlen(taken) != (size_t)e->name_len || memcmp(taken, e->name, (size_t)e->name_len))) count = -1;
+    }
     if (nav != t->nav || prev != t->focus || count != t->sel.count) {
         if (count > 1 && !t->sel.count && !p->edited && p->mode != PICK_SAVE) p->name[0] = 0;
         if (nav != t->nav) arrived = true;
         p->replace[0] = 0;
         p->error = NULL;
+        taken[0] = 0;
         if (t->sel.count) {
             chosen = !(arrived && came_back(t));
             if (p->wildcard[0] && !p->pattern[0]) p->name[0] = 0;
@@ -310,8 +317,10 @@ static void footer(Tab *t, bool pressed) {
             else if (t->sel.count > 1) snprintf(p->name, sizeof p->name, "%d items selected", (int)t->sel.count);
             else if (pos >= 0) {
                 const FsEntry *e = tab_at(t, pos);
-                if (folder || !fs_is_dir(e)) snprintf(p->name, sizeof p->name, "%.*s", e->name_len, e->name);
-                else if (p->mode != PICK_SAVE) p->name[0] = 0;
+                if (folder || !fs_is_dir(e)) {
+                    snprintf(p->name, sizeof p->name, "%.*s", e->name_len, e->name);
+                    snprintf(taken, sizeof taken, "%.*s", e->name_len, e->name);
+                } else if (p->mode != PICK_SAVE) p->name[0] = 0;
             }
             arrived = false;
             p->edited = keep;
@@ -406,6 +415,7 @@ void picker_frame(void) {
     if (!t) return;
     picker_pipe_frame(t);
     t = active_tab();
+    if (t->mode == VIEW_TREE) t->mode = VIEW_DETAILS;   /* a saved Tree view: the dialog has no map. The saved view stays */
     keys(t);
     bare_stack(.width = app.win.x, .height = app.win.y, .color = L.window, .text_color = L.text) {
         BareState root = bare_this();   /* a press on any part of the window */

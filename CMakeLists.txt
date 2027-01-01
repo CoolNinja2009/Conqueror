@@ -799,6 +799,11 @@ if(WIN32)
     target_include_directories(test_session_end PRIVATE src/plat)
     target_link_libraries(test_session_end PRIVATE comctl32 user32 advapi32)
     add_test(NAME session_end COMMAND test_session_end)
+    # The own window of a file dialog, which belongs to a window of the app that asked (src/plat/win/win.h).
+    add_executable(test_main_window tests/test_main_window.c)
+    target_compile_options(test_main_window PRIVATE ${SPLORER_WARNINGS})
+    target_link_libraries(test_main_window PRIVATE splorer_core ole32 user32)
+    add_test(NAME main_window COMMAND test_main_window)
 endif()
 # The elevated side of the disk manager. tests/disks_engine_stub.c is a program in the place of partmove.exe and ssdclone.exe.
 if(WIN32)

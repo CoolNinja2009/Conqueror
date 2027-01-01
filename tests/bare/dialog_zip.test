@@ -1,0 +1,10 @@
+# args: --picker open --dir {files}
+# An archive job comes to its end in the dialog.
+right-click cell "notes.txt"
+click menu-item "Quick ZIP"
+click button "Compress"
+expect row "notes.zip"
+click cell "notes.zip"
+expect #pick_name value "notes.zip"
+click #pick_ok
+expect exit

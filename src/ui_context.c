@@ -9,6 +9,7 @@
  * The menu is ours, drawn in the app's glass; the shell's opens after ours has closed, from the next frame,
  * so the two never show at once. Keys: Up/Down, Enter, Esc. Shift+F10 opens the item menu. */
 #include "ui_side.h"
+#include "picker.h"
 #include "arctools.h"
 #include "plat/plat_ui.h"
 #include "ui_commands.h"
@@ -337,8 +338,20 @@ static int row_index;
 static float menu_scroll;           /* how far a menu higher than the window has moved */
 static bool mouse_moved;            /* this frame: hovering takes the highlight back from the keyboard */
 
+/* False for the rows that need the main window. A file dialog can't show what they open (ui_cmd_run refuses their commands too). */
+static bool dialog_row(const char *id) {
+    static const char *const main_only[] = {
+        "cx_tab", "cx_view_tab", "cx_disks", "cx_dtools", "cx_card", "cx_coder", "cx_edit", "cx_clean", "cx_clean_here", "cx_storage",
+        "cx_storage_here", "cx_copy_check", "cx_image", "cx_stick", "cx_hash_check", "cx_shrink", "cx_seed_back", "cx_seed_pack",
+        "cx_repo_tl", "cx_repo_find", "cx_repo_rm",
+    };
+    for (size_t i = 0; i < countof(main_only); i++) if (!strcmp(id, main_only[i])) return false;
+    return true;
+}
+
 /* One row: an icon, the label, its shortcut. Returns true when chosen (click, or Enter on it). */
 static bool row(const char *id, uint32_t icon, const char *label, const char *keys, bool enabled) {
+    if (picker_active() && !dialog_row(id)) return false;
     int me = row_index++;
     bool hot = C.keyed && C.hot == me;
     bool chosen = false;
@@ -619,7 +632,7 @@ static void smart_menu(Tab *t) {
 
 /* The end of the item menus: the rules for the items, and "Show more options". */
 static void menu_tail(int n) {
-    int nr = ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
+    int nr = picker_active() ? 0 : ui_rules_context_count();   /* context rules that match all the items: before "Show more options" */
     if (nr > 0) {
         sep();
         bool group = nr > 5;   /* more than 5 rows go into a "Rules" list */
@@ -1125,7 +1138,7 @@ static void space_menu(Tab *t) {
     static const char *views[] = { "Details", "List", "Content", "Thumbnails", "Tree" };
     static const int modes[] = { UC_VIEW_DETAILS, UC_VIEW_LIST, UC_VIEW_CONTENT, UC_VIEW_TILES, UC_VIEW_TREE };
     static const char *sorts[5] = { "Name", "Date", "Type", "Size", "Rating" };
-    int v = chips("cx_view", "View", views, countof(views), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1
+    int v = chips("cx_view", "View", views, (int)countof(views) - picker_active(), t->mode == VIEW_DETAILS ? 0 : t->mode == VIEW_LIST ? 1
                                                                  : t->mode == VIEW_CONTENT ? 2 : t->mode == VIEW_TREE ? 4 : 3);
     if (v == 4) { close_menu(); ui_cmd(UC_VIEW_TREE, t); return; }
     if (v >= 0) ui_cmd(modes[v], t);
@@ -1217,12 +1230,16 @@ void ui_ctx_overlay(void) {
     BareVec2 m = bare_mouse();
     mouse_moved = m.x != last.x || m.y != last.y;
     last = m;
-    if (C.native) { run_native(); return; }
-    if (!C.kind) { free_paths(); return; }
+    static BareId held;     /* what had Bare's focus when the menu opened, for example the name in a Save dialog */
+    static bool held_read;
+    if (C.native) { held_read = false; run_native(); return; }
+    if (!C.kind) { held_read = false; free_paths(); return; }
+    /* Bare uses Esc to remove its focus: the menu takes the focus, so that the first Esc closes it. */
+    if (!held_read) { held_read = true; held = bare_focused(); if (held) bare_focus(0); }
     Tab *t = tab_now();
     if (!t) { close_menu(); return; }
     if (C.kind == CTX_SPACE && t->kind != LOC_DIR) { close_menu(); return; }
-    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_menu(); return; }
+    if (bare_key_pressed(BARE_KEY_ESCAPE)) { close_menu(); if (held) bare_focus(held); return; }
     if (C.kind == CTX_ITEMS && path_count == 0) { close_menu(); return; }
 
     /* keyboard: Up and Down move the highlight */

@@ -1183,7 +1183,26 @@ static bool looks(int id) {
     }
 }
 
-bool ui_cmd_here(int id) {
+/* A file dialog has one folder and no place for a view, a tab or a job of the main window. */
+static bool not_in_dialog(int id) {
+    static const char *const groups[] = {
+        "backlatest", "clean", "coder", "commitcopy", "compare", "connect", "diskmap", "disks", "download", "duplicates", "edit", "games",
+        "library", "net", "pane", "plugin", "portable", "profile", "recycle", "repos", "rules", "seeds", "send", "shrink", "split",
+        "storage", "tab", "term", "timeline", "tree", "update", "whoami", "workspace",
+    };
+    if (!picker_active()) return false;
+    if (id == UC_VIEW_TREE || id >= UC_PLUGIN_BASE) return true;
+    for (size_t i = 0; i < countof(table); i++) {
+        if (table[i].id != id) continue;
+        if (!table[i].name) return false;
+        if (!strncmp(table[i].name, "git", 3)) return true;
+        for (size_t k = 0; k < countof(groups); k++) if (!strcmp(table[i].name, groups[k])) return true;
+        return false;
+    }
+    return false;
+}
+
+static bool on_this_system(int id) {
     if (disks_look_only() && !looks(id)) return false;
 #ifdef _WIN32
     return true;
@@ -1193,6 +1212,8 @@ bool ui_cmd_here(int id) {
            id != UC_DISKS_CONVERT && id != UC_DISKS_SPACES && id != UC_DISKS_BASIC && id != UC_DISKS_FOLDER && id != UC_DISKS_DEFRAG && id != UC_DISKS_CACHE && id != UC_DISKS_COMPRESS && id != UC_DISKS_KEEPS && id != UC_DISKS_DEVDRIVE && id != UC_DISKS_NETBOOT;
 #endif
 }
+
+bool ui_cmd_here(int id) { return on_this_system(id) && !not_in_dialog(id); }
 
 void ui_commands_warm_icons(void) {
     static const float sizes[] = { 12, 14, 16 };
@@ -1209,7 +1230,7 @@ void ui_commands_init(void) {
 #endif
     static CmdDef here[countof(table)];
     int n = 0;
-    for (size_t i = 0; i < countof(table); i++) if (ui_cmd_here(table[i].id)) here[n++] = table[i];
+    for (size_t i = 0; i < countof(table); i++) if (on_this_system(table[i].id)) here[n++] = table[i];
     cmd_register(here, n);
 }
 
@@ -1543,6 +1564,7 @@ static bool takes_hidden_selection(int id, const Tab *t, int argc) {
 bool ui_cmd_run(int id, Tab *t, const char *const *argv, int argc, const wchar_t *const *paths, int n) {
     if (!t) return false;
     if (disks_look_only() && !looks(id)) { app_toast(DISKS_LOOK_TEXT); return false; }
+    if (not_in_dialog(id)) { app_toast("Open Conqueror to use this. It isn't available in a file dialog."); return false; }
     if (U.on && unattended_refuses(id, argv, argc, paths, n)) {
         app_toast("This command can't run in a rule.");
         ui_cmd_unattended_note(UI_NOTE_REFUSED, "This command can't run in a rule.");

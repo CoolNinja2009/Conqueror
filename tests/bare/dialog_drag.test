@@ -1,0 +1,9 @@
+# args: --picker folder --dir {files}
+# A folder goes into another folder in the file dialog, and Undo takes it back. tools/test_dialog_owned.py does it in the window of an app.
+drag cell "Empty" to row "Alpha"
+expect row "Empty" gone
+expect #pick_name value ""
+click button "Undo"
+expect row "Empty"
+double-click row "Alpha"
+expect row "Nested"

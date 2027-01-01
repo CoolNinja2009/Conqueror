@@ -207,15 +207,8 @@ uint32_t plat_dnd_choose(int x, int y, uint32_t allowed, uint32_t preferred, con
 static IDropTargetVtbl dt_vtbl = { dt_query, dt_addref, dt_release, dt_enter, dt_over, dt_leave, dt_drop };
 static IDropTarget drop_target = { &dt_vtbl };
 
-static BOOL CALLBACK find_window(HWND w, LPARAM out) {
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return TRUE;
-    *(HWND *)out = w;
-    return FALSE;
-}
-
 bool plat_dnd_register(const PlatDropTarget *t) {
-    HWND w = NULL;
-    EnumThreadWindows(GetCurrentThreadId(), find_window, (LPARAM)&w);
+    HWND w = win_main_window();
     if (!w) return false;
     main_hwnd = w;
     target = t;
@@ -224,6 +217,7 @@ bool plat_dnd_register(const PlatDropTarget *t) {
     if (t->log) t->log("window %p class %ls", (void *)w, cls);
     RevokeDragDrop(w);          /* SDL's own, which only passes file names on */
     bool registered = SUCCEEDED(RegisterDragDrop(w, &drop_target));
+    if (t->log) t->log("registered %d", registered);
     if (!helper)
         CoCreateInstance(&CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER, &IID_IDropTargetHelper, (void **)&helper);
     return registered;
