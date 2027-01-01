@@ -9,15 +9,16 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-expect radio "Phonk" checked
+expect tab "Phonk" selected
+expect text "Phonk  ·  Neon"
 expect radio "Neon" checked
 click radio "Shadow"
 expect radio "Shadow" checked
 expect radio "Neon" unchecked
 shot "visualizer_phonk_options.png"
 expect radio "Void" count 1
-scroll #vis_tab to 12
-click radio "On" in #vis_row[16]
+hover radio "On" in #vis_row[14]
+click radio "On" in #vis_row[14]
 expect text "Each song has its own preset now. Turn this off below to use the preset that you select."
-click radio "Off" in #vis_row[19]
+click radio "Off" in #vis_row[17]
 shot "visualizer_phonk_options2.png"

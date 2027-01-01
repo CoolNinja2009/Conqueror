@@ -7,7 +7,7 @@
 expect image "Visualizer"
 right-click #big
 click menu-item "Export"
-expect text "Custom  ·  Field"
+expect text "My visualizers  ·  Field"
 answer-dialog "{state}/Green ü"
 click menu-item "720p"
 expect text "Video exported."

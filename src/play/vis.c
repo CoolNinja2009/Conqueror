@@ -110,6 +110,14 @@ bool vis_set_option(const char *key, const char *value) {
     return true;
 }
 
+void vis_turn(bool on) {
+    static const char *const names[] = { "ascii", "particles", "phonk", "custom" };
+    if (!on) {
+        vis_list_remember(V.opt.style < VIS_STYLE_OFF ? names[V.opt.style] : "");
+        vis_set_option("style", "off");
+    } else if (!vis_set_option("style", vis_list_last())) vis_set_option("style", names[0]);
+}
+
 void vis_reset_options(void) {
     vis_opts_defaults(&V.opt);
     save_options();
@@ -538,7 +546,6 @@ bool vis_export_snapshot(VisExport *job) {
     }
     if (V.opt.style == VIS_STYLE_CUSTOM) {
         job->script_len = (int)vis_list_copy(job->script, job->script_file, sizeof job->script_file, job->script_values);
-        snprintf(job->script_name, sizeof job->script_name, "%s", vis_list_name());
         if (!job->script_len) return false;
     }
     if (V.rgba && V.cover_id == V.load_id) {

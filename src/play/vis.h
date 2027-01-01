@@ -30,6 +30,8 @@ void vis_view(BareVec2 size);
 /* Sets one option (a key and a value of the file) and saves the file at once. The tab and the client message use
  * it. False for an unknown key or value. */
 bool vis_set_option(const char *key, const char *value);
+void vis_turn(bool on);               /* hides the visualiser, or shows the last one again */
+const char *vis_label(const VisOpts *o);   /* vis_ui.c: "Phonk · Neon", for the frame */
 void vis_reset_options(void);        /* the defaults, saved at once */
 const VisOpts *vis_options(void);
 /* A status line for the tab, or NULL: no ffmpeg, or a source that the visualiser cannot follow. */

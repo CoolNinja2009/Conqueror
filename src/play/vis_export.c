@@ -53,11 +53,6 @@ static const Codec codecs[] = {
     { " h264_vaapi ", "VAAPI", L"h264_vaapi", L"vaapi=hw", false },
 };
 enum { CODEC_COUNT = sizeof codecs / sizeof codecs[0] };
-static const char *const looks[] = {
-#define X(id, key, label) label,
-    VIS_LOOKS(X)
-#undef X
-};
 
 static struct {
     VisExport *job;
@@ -71,7 +66,7 @@ bool vis_export_busy(void) { return E.worker != NULL; }
 
 bool vis_export_open(void) {
     if (E.worker || E.choosing) return false;
-    if (!vis_active()) { kit_say("Choose a style in Options > Visualizer first."); return false; }
+    if (!vis_active()) { kit_say("Turn on the visualizer in Options > Visualizer first."); return false; }
     const char *problem = vis_feed_state_text();
     if (problem) { kit_say(problem); return false; }
     free(E.job);
@@ -97,13 +92,9 @@ static void find_backgrounds(VisExport *j) {
 bool vis_export_menu(void) {
     VisExport *j = E.job;
     if (!j || E.choosing) return true;
-    char style[80];
-    if (j->opt.style == VIS_STYLE_PHONK) snprintf(style, sizeof style, "Phonk  \xC2\xB7  %s", looks[j->opt.phonk_look]);
-    else if (j->opt.style == VIS_STYLE_CUSTOM) snprintf(style, sizeof style, "Custom  \xC2\xB7  %s", j->script_name);
-    else snprintf(style, sizeof style, "%s", j->opt.style == VIS_STYLE_PARTICLES ? "Particles" : "ASCII spectrum");
     bare_column(.width = BARE_GROW, .padding = 10, .gap = 5) {
         kit_heading("EXPORT MP4");
-        bare_text(style, .size = 15, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
+        bare_text(vis_label(&j->opt), .size = 15, .weight = BARE_SEMIBOLD, .color = BARE_WHITE);
         bare_text(j->title, .size = 12, .color = DIM, .max_lines = 1, .ellipsis = true);
     }
     kit_separator();

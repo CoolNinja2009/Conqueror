@@ -186,7 +186,7 @@ TEST(same) {
 }
 
 TEST(built_in) {
-    static const char *const names[] = { "starter", "halo", "warp", "ridges", "fireflies" };
+    static const char *const names[] = { "starter", "halo", "warp", "ridges", "fireflies", "NCS/ncs_ring" };
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
         char path[1024], out[600];
         snprintf(path, sizeof path, VISUALIZERS "/%s.cqvis", names[i]);

@@ -20,8 +20,8 @@ The rules for all areas are in `docs/notes/product-voice.md`.
 | Accessible name of the scroll area of the tab | Visualizer |
 | Accessible name of the picture of the visualiser (role image) | Visualizer |
 
-The tab shows the row Style, then only the rows of the chosen style, then "Reset to defaults". The style Off shows
-only the row Style. Each row is a label above a group of chips. The chips have the role radio. Tab and Shift+Tab
+The tab shows the switch "Show the visualizer", the library, then only the settings of the chosen visualizer, then "Reset to defaults".
+With the switch off, the library does not show. Each row is a label above a group of chips. The chips have the role radio. Tab and Shift+Tab
 move between the chips, and Enter or Space selects one.
 
 ### Status lines
@@ -32,22 +32,32 @@ A status line shows under the help line only when it applies.
 | --- | --- |
 | No ffmpeg was found (`vis_find_ffmpeg`) | ffmpeg wasn't found. The visualizer can't follow the sound. |
 | The source is not a local file (a network stream, an archive, an EDL), or ffmpeg cannot read it | The visualizer can't follow this source. |
-| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | Particles isn't available on this PC. |
-| The same for the style Phonk | Phonk isn't available on this PC. |
-| The same for the style Custom | Custom isn't available on this PC. |
+| The device cannot make the canvases or the shaders of the style Particles (the picture uses the ASCII style with no glow) | The folder 3D isn't available on this PC. |
+| The same for the style Phonk | The folder Phonk isn't available on this PC. |
+| The same for the style Custom | Visualizers from files aren't available on this PC. |
 | "A different preset for each song" is on (below the presets, first line) | This song uses `<preset>`. |
 | "A different preset for each song" is on (below the presets) | Each song has its own preset now. Turn this off below to use the preset that you select. |
 
-### The style Custom
+### The library
+
+| Where it appears | Text |
+| --- | --- |
+| Switch | Show the visualizer |
+| Heading of the folders | Library |
+| Folders | ASCII, 3D, Phonk, NCS, Shapes, My visualizers, and the folders of the user |
+| Buttons below the folders | Add a file…, Open folder |
+| Line below the buttons | A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet. |
+| Heading of the settings, and the Export menu | `<folder>` · `<name>` |
+
+### Visualizers from files
 
 The source is `src/play/vis_list.c`. The errors of a file come from `src/play/vis_script.c` and start with the file and the line.
 
 | Where it appears | Text |
 | --- | --- |
-| Buttons of a built-in visualizer | Make a copy to change, Add a file…, Open folder |
-| Buttons of a file of the user | Edit, Add a file…, Open folder |
-| Below the list | Made by `<author>` |
-| Help line, built-in | A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet. |
+| Button of a built-in visualizer | Make a copy to change |
+| Button of a file of the user | Edit |
+| After the button | Made by `<author>` |
 | Help line, file of the user | Save the file and the player shows the change at once. To share it, send the file. |
 | Button below changed settings | Reset this visualizer |
 | Over the picture, after an error | This visualizer has an error |
@@ -64,7 +74,7 @@ The file is `player-visualiser.conf` in the state folder of the player (`%LOCALA
 
 | Key | Values | Label in the tab | Choices in the tab |
 | --- | --- | --- | --- |
-| `style` | `ascii`, `particles`, `phonk`, `custom`, `off` | Style | ASCII spectrum, Particles, Phonk, Custom, Off |
+| `style` | `ascii`, `particles`, `phonk`, `custom`, `off` | Library | The folders ASCII, 3D, Phonk and the folders of files; off is the switch "Show the visualizer" |
 | `sensitivity` | `auto`, `low`, `normal`, `high` | Sensitivity | Auto, Low, Normal, High |
 | `idle` | `yes`, `no` | Idle animation on pause | On, Off |
 | `ascii-layout` | `symmetric`, `linear`, `ring` | Layout | Symmetric, Left to right, Ring |

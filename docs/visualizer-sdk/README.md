@@ -7,7 +7,7 @@ different person.
 ## Make your first one
 
 1. Play a song in Conqueror Player and open Options (Ctrl+comma) > Visualizer.
-2. Choose the style Custom, then Starter.
+2. Open the folder Shapes in the library, then choose Starter.
 3. Choose "Make a copy to change". The player makes `My Starter.cqvis` and selects it.
 4. Choose Edit. The file opens in your text editor.
 5. Change a number or a color and save the file. The player shows the change in less than one second.
@@ -23,10 +23,12 @@ The built-in files are in [visualizers/](../../visualizers). Each one shows a di
 | `warp` | `trail`: a tunnel from a few lines |
 | `ridges` | A history of the sound in 3D |
 | `fireflies` | Particles that the beat pushes |
+| `NCS/ncs_ring` | A neon ring and a ball of dots, in the style of the NoCopyrightSounds videos |
 
 ## Share it
 
 Send the `.cqvis` file. The other person chooses "Add a file…" in Options > Visualizer, or puts the file into the folder that "Open folder" shows.
+The library shows these files in "My visualizers". A folder in that folder, for example `Neon`, is a folder in the library too. Folders go one level deep.
 
 Before you send it, check it. The check draws some seconds of made-up sound in a wide and a tall window, with each setting at its limits:
 

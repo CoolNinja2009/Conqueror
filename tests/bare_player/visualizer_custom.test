@@ -10,8 +10,12 @@
 expect image "Visualizer"
 click #settings
 click tab "Visualizer"
-click radio "Custom"
+expect tab "Phonk" selected
+click tab "Shapes"
+expect radio "Halo" unchecked
+click radio "Halo"
 expect radio "Halo" checked
+expect text "Shapes  ·  Halo"
 expect text "Made by Conqueror"
 shot "visualizer_custom_halo.png"
 click radio "Starter"
@@ -26,6 +30,7 @@ expect button "Reset this visualizer"
 shot "visualizer_custom_starter.png"
 click button "Make a copy to change"
 expect text "Copied. Choose Edit to change it."
+expect tab "My visualizers" selected
 expect radio "My Starter" checked
 expect button "Edit"
 expect radio "Default" checked

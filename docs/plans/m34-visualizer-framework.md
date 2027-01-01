@@ -27,6 +27,16 @@ The trails (`trail`) read the last picture with a zoom, a turn and a move. That 
 4. `visualizers/` has the built-in visualisers. They are in the program (`cmake/vis.cmake`), and they are the examples. They use only the public functions.
 5. The export gets the text of the file and the values of its settings in its job. It opens no other file.
 
+## The library
+
+Options > Visualizer has one list for all visualisers, in folders. A folder opens its visualisers, and the settings of the chosen one are below them.
+
+- ASCII, 3D and Phonk are the styles of the program. Each value of one key (`ascii-layout`, `particles-ring`, `phonk-look`) is a visualiser. The table is
+  `NATIVE` in `vis_ui.c`. They draw with their own shaders in C, because a `.cqvis` file has no pixel shaders. So a user cannot copy and change them.
+- NCS and Shapes are the built-in files, from the folders of `visualizers/`. A new folder there is a new folder in the library.
+- "My visualizers" and the folders of the user come last.
+- `player-visualiser.conf` keeps its keys, so the choice of an older version stays.
+
 ## Safety
 
 - The file gets only parts of the base, `math`, `string`, `table` and `utf8` libraries. There is no file, network, program or `load`.

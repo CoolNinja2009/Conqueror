@@ -1,7 +1,7 @@
 /* vis_list.c: the visualisers of the style Custom (vis_list.h).
  *
- * A visualiser has a file name: "halo" for a built-in one (visualizers/, in the program) and "rings.cqvis" for a file in the folder of the user. The
- * name of a file never has a path: it comes from the list of the folder. A file is read again when its time or its size changes. When the new
+ * A visualiser has a file name: "halo" for a built-in one (visualizers/, in the program), and "rings.cqvis" or "Neon/rings.cqvis" for a file in the
+ * folder of the user. A name has one folder at most, and it never leads out of the folder of the user (path_of). A file is read again when its time or its size changes. When the new
  * version has an error, the last correct one stays and the message shows. */
 #include "vis_list.h"
 
@@ -21,12 +21,13 @@
 
 #define AMBER BARE_RGBA(255, 196, 60, 255)
 
-enum { BUILT = sizeof builtin_visualizers / sizeof builtin_visualizers[0], FILES = 300, NAME = 400, PER_LINE = 3 };
-static const char EXT[] = ".cqvis", FIRST[] = "halo";
+enum { BUILT = sizeof builtin_visualizers / sizeof builtin_visualizers[0], FILES = 300, NAME = 400, FOLDER = 128 };
+static const char EXT[] = ".cqvis", FIRST[] = "halo", MINE[] = "My visualizers";
 static const double LOOK_AGAIN = 0.5, SAVE_AFTER = 0.5;
 
 typedef struct Item {
     char file[NAME];
+    char folder[FOLDER];
     char name[64];             /* from the file, or the file name until it is read */
     uint64_t written, size;
     bool own, read, seen;
@@ -39,6 +40,7 @@ static struct {
     PlatChar folder[PLAT_PATH_MAX];    /* "": there is no state folder */
     PlatChar conf[PLAT_PATH_MAX];
     char use[NAME];                    /* the chosen visualiser */
+    char last[16];                     /* the style before the user turned the visualiser off */
     Saved *saved;
     int nsaved;
     double save_at;                    /* a slider moves: save later. 0: nothing to save */
@@ -85,7 +87,8 @@ static void read_conf(void) {
         } else if (s) {
             size_t at = strlen(s->values);
             if (n && at + n + 2 < sizeof s->values) snprintf(s->values + at, sizeof s->values - at, "%s\n", line);
-        } else if (!strncmp(line, "use=", 4)) snprintf(L.use, sizeof L.use, "%s", line + 4);
+        } else if (!strncmp(line, "last=", 5)) snprintf(L.last, sizeof L.last, "%s", line + 5);
+        else if (!strncmp(line, "use=", 4)) snprintf(L.use, sizeof L.use, "%s", line + 4);
     }
     fclose(f);
 }
@@ -96,7 +99,7 @@ static void save_conf(void) {
     if (!L.conf[0] || swprintf(part, PLAT_PATH_MAX, L"%ls.new", L.conf) < 0) return;
     FILE *f = _wfopen(part, L"wb");
     if (!f) return;
-    bool ok = fprintf(f, "use=%s\n", L.use) > 0;
+    bool ok = fprintf(f, "use=%s\nlast=%s\n", L.use, L.last) > 0;
     for (int i = 0; i < L.nsaved; i++)
         if (L.saved[i].values[0]) ok = fprintf(f, "[%s]\n%s", L.saved[i].file, L.saved[i].values) > 0 && ok;
     ok = fclose(f) == 0 && ok;
@@ -134,9 +137,26 @@ static bool is_visualizer(const char *name) {
 
 static bool path_of(const char *file, PlatChar *out) {
     PlatChar name[NAME];
-    if (!L.folder[0] || strpbrk(file, "/\\:") || plat_utf8_to_utf16(file, -1, name, NAME) <= 0) return false;
+    const char *slash = strchr(file, '/');
+    if (!L.folder[0] || strpbrk(file, "\\:") || (slash && (slash == file || strchr(slash + 1, '/') || !strncmp(file, "./", 2) || !strncmp(file, "../", 3))) ||
+        plat_utf8_to_utf16(file, -1, name, NAME) <= 0) return false;
+    for (PlatChar *p = name; *p; p++) if (*p == '/') *p = PLAT_SEP;
     int n = swprintf(out, PLAT_PATH_MAX, L"%ls" PLAT_SEPW L"%ls", L.folder, name);
     return n > 0 && n < PLAT_PATH_MAX;
+}
+
+/* "Neon/rings.cqvis" gives "rings.cqvis". */
+static const char *leaf_of(const char *file) {
+    const char *slash = strrchr(file, '/');
+    return slash ? slash + 1 : file;
+}
+
+static void folder_of(const char *file, char out[FOLDER]) {
+    int b = built_in(file);
+    const char *slash = strchr(file, '/');
+    if (b >= 0) snprintf(out, FOLDER, "%s", builtin_visualizers[b].folder);
+    else if (slash) snprintf(out, FOLDER, "%.*s", (int)(slash - file), file);
+    else snprintf(out, FOLDER, "%s", MINE);
 }
 
 /* The text of a file, for free. NULL: it cannot be read now, or (big) it is too large. */
@@ -168,7 +188,8 @@ static bool write_text(const PlatChar *path, const char *text, size_t n) {
 static int by_name(const void *a, const void *b) {
     const Item *x = a, *y = b;
     if (x->own != y->own) return x->own ? 1 : -1;
-    return _stricmp(x->file, y->file);
+    int folder = _stricmp(x->folder, y->folder);
+    return folder ? folder : _stricmp(x->file, y->file);
 }
 
 static Item *item_of(const char *file) {
@@ -184,7 +205,9 @@ static void add_item(const char *file, uint64_t written, uint64_t size) {
         memset(it, 0, sizeof *it);
         snprintf(it->file, sizeof it->file, "%s", file);
         it->own = built_in(file) < 0;
-        snprintf(it->name, sizeof it->name, "%.*s", (int)(strlen(file) - (it->own ? sizeof EXT - 1 : 0)), file);
+        folder_of(file, it->folder);
+        const char *leaf = leaf_of(file);
+        snprintf(it->name, sizeof it->name, "%.*s", (int)(strlen(leaf) - (it->own ? sizeof EXT - 1 : 0)), leaf);
     }
     if (it->written != written || it->size != size) it->read = false;
     it->written = written;
@@ -192,18 +215,30 @@ static void add_item(const char *file, uint64_t written, uint64_t size) {
     it->seen = true;
 }
 
+/* The files of the folder of the user, or of one folder in it (inside: its name). */
+static void scan_folder(const PlatChar *path, const char *inside) {
+    PlatDir *d = plat_dir_open(path, 0);
+    PlatDirEntry e;
+    while (d && plat_dir_next(d, &e)) {
+        char name[NAME], file[NAME];
+        if (plat_utf16_to_utf8(e.name, -1, name, NAME) <= 0) continue;
+        if (!(e.attrs & PLAT_ATTR_DIRECTORY)) {
+            int n = inside ? snprintf(file, NAME, "%s/%s", inside, name) : snprintf(file, NAME, "%s", name);
+            if (n < NAME && is_visualizer(name)) add_item(file, e.written, e.size);
+        } else if (!inside && name[0] != '.' && !(e.attrs & PLAT_ATTR_REPARSE_POINT) && strlen(name) < FOLDER) {
+            PlatChar sub[PLAT_PATH_MAX];
+            if (path_of(name, sub)) scan_folder(sub, name);
+        }
+    }
+    if (d) plat_dir_close(d);
+}
+
 static void scan(void) {
     L.scan_at = bare_time() + 1;
     if (!L.items && !(L.items = calloc(FILES, sizeof *L.items))) return;
     for (int i = 0; i < L.nitems; i++) L.items[i].seen = false;
     for (int i = 0; i < BUILT; i++) add_item(builtin_visualizers[i].id, 0, builtin_visualizers[i].len);
-    PlatDir *d = L.folder[0] ? plat_dir_open(L.folder, 0) : NULL;
-    PlatDirEntry e;
-    while (d && plat_dir_next(d, &e)) {
-        char name[NAME];
-        if (!(e.attrs & PLAT_ATTR_DIRECTORY) && plat_utf16_to_utf8(e.name, -1, name, NAME) > 0 && is_visualizer(name)) add_item(name, e.written, e.size);
-    }
-    if (d) plat_dir_close(d);
+    if (L.folder[0]) scan_folder(L.folder, NULL);
     int n = 0;
     for (int i = 0; i < L.nitems; i++) if (L.items[i].seen) L.items[n++] = L.items[i];
     L.nitems = n;
@@ -223,7 +258,7 @@ static void read_one_name(void) {
         char *own = b < 0 && path_of(it->file, path) ? read_text(path, &n, &big) : NULL;
         const char *text = b >= 0 ? builtin_visualizers[b].text : own;
         char why[256];
-        VisScript *s = text ? vis_script_new(text, n, it->file, why, sizeof why) : NULL;
+        VisScript *s = text ? vis_script_new(text, n, leaf_of(it->file), why, sizeof why) : NULL;
         if (s) snprintf(it->name, sizeof it->name, "%s", vis_script_name(s));
         vis_script_free(s);
         free(own);
@@ -245,7 +280,7 @@ static void drop_script(void) {
 
 /* Takes text (from malloc). The script that runs stays when the new one has an error and is the same file. */
 static void use_text(char *text, size_t n) {
-    VisScript *s = vis_script_new(text, n, L.use, L.error, sizeof L.error);
+    VisScript *s = vis_script_new(text, n, leaf_of(L.use), L.error, sizeof L.error);
     if (!s) {
         free(text);
         if (strcmp(L.loaded, L.use)) drop_script();
@@ -306,6 +341,7 @@ static void choose(const char *file) {
     L.error[0] = 0;
     save_conf();
     load();
+    vis_set_option("style", "custom");
     bare_wake();
 }
 
@@ -329,10 +365,17 @@ size_t vis_list_copy(char *text, char *file, size_t cap, char *values) {
     if (!L.script || vis_script_error(L.script)[0]) return 0;
     memcpy(text, L.text, L.len);
     text[L.len] = 0;
-    snprintf(file, cap, "%s", L.loaded);
+    snprintf(file, cap, "%s", leaf_of(L.loaded));
     vis_script_values(L.script, values, VIS_SCRIPT_VALUES);
     return L.len;
 }
+
+void vis_list_remember(const char *style) {
+    start();
+    snprintf(L.last, sizeof L.last, "%s", style);
+    save_conf();
+}
+const char *vis_list_last(void) { start(); return L.last; }
 
 void vis_list_free(void) {
     if (L.save_at) save_conf();
@@ -440,27 +483,6 @@ static void open_folder(void) {
 
 /* ---- the rows ---------------------------------------------------------------------------------------------------------- */
 
-static void list(void) {
-    bare_column(.id = BARE_ID("vis_files"), .width = BARE_GROW, .gap = 6, .a11y = { .role = BARE_ROLE_GROUP, .label = "Custom visualizers" }) {
-        for (int line = 0; line < L.nitems; line += PER_LINE) {
-            bare_row(.width = BARE_GROW, .gap = 6) {
-                for (int i = line; i < line + PER_LINE; i++) {
-                    if (i >= L.nitems) { bare_box(.width = BARE_GROW); continue; }
-                    Item *it = &L.items[i];
-                    bool on = !strcmp(it->file, L.use);
-                    bare_row(.id = BARE_IDI("vis_file", i), .width = BARE_GROW, .height = 34, .pad = { 0, 10, 0, 10 }, .gap = 7, .radius = 8, .align = BARE_CENTER,
-                             .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 18), .hover = { .color = on ? ACCENT : BARE_RGBA(255, 255, 255, 40) },
-                             .cursor = BARE_CURSOR_HAND, .focusable = true,
-                             .a11y = { .role = BARE_ROLE_RADIO, .label = it->name, .help = it->own ? it->file : "Built-in", .checked = on }) {
-                        if ((bare_this().clicked || kit_key_pressed(bare_this())) && !on) choose(it->file);
-                        bare_text(it->name, .size = 12, .color = BARE_WHITE, .nowrap = true, .ellipsis = true, .max_lines = 1);
-                    }
-                }
-            }
-        }
-    }
-}
-
 static void number_row(int i, const VisSetting *s) {
     float v = (float)s->value, lo = (float)s->min, hi = (float)s->max, step = (float)s->step;
     char value[32];
@@ -524,10 +546,11 @@ static void settings(void) {
         const VisSetting *s = vis_script_setting(L.script, i);
         changed = changed || s->value != s->def;
         if (s->kind == VIS_SET_SWITCH) {
-            if (kit_switch(BARE_IDI("vis_set_switch", i), s->label, NULL, s->value != 0)) {
-                vis_script_set(L.script, i, s->value == 0);
-                keep_values();
-            }
+            bare_row(.width = BARE_GROW, .pad = { 0, 10, 0, 0 })
+                if (kit_switch(BARE_IDI("vis_set_switch", i), s->label, NULL, s->value != 0)) {
+                    vis_script_set(L.script, i, s->value == 0);
+                    keep_values();
+                }
             continue;
         }
         bare_column(.width = BARE_GROW, .gap = 4, .pad = { 2, 14, 4, 2 }, .a11y = { .role = BARE_ROLE_GROUP, .label = s->label }) {
@@ -547,29 +570,57 @@ static void settings(void) {
     }
 }
 
-void vis_list_rows(void) {
-    vis_list_step();
+void vis_list_refresh(void) {
+    start();
     const char *added = bare_file_chosen(BARE_ID("vis_add"));
     if (added && added[0]) add_file(added);
     if (!L.items || bare_time() >= L.scan_at) scan();
     bare_wake_in(1);
     read_one_name();
+}
+
+int vis_list_count(void) { return L.nitems; }
+
+VisListItem vis_list_item(int i) {
+    const Item *it = &L.items[i];
+    return (VisListItem){ it->name, it->folder, it->file, it->own, vis_options()->style == VIS_STYLE_CUSTOM && !strcmp(it->file, L.use) };
+}
+
+void vis_list_choose(int i) {
+    char file[NAME];
+    snprintf(file, sizeof file, "%s", L.items[i].file);
+    choose(file);
+}
+
+const char *vis_list_folder(void) {
+    static char folder[FOLDER];
+    start();
+    folder_of(L.use, folder);
+    return folder;
+}
+
+void vis_list_add_row(void) {
+    bare_row(.gap = 6) {
+        if (opts_chip(BARE_ID("vis_add_file"), "Add a file\xE2\x80\xA6", false, BARE_ROLE_BUTTON))
+            bare_file_dialog(BARE_ID("vis_add"), BARE_FILE_OPEN, "Visualizers:cqvis", NULL);
+        if (opts_chip(BARE_ID("vis_folder"), "Open folder", false, BARE_ROLE_BUTTON)) open_folder();
+    }
+}
+
+void vis_list_rows(void) {
+    vis_list_step();
     bool own = built_in(L.use) < 0;
     bare_column(.width = BARE_GROW, .gap = 8, .pad = { 0, 14, 4, 2 }) {
-        list();
         const char *error = vis_list_error();
         if (error[0]) bare_text(error, .size = 12, .color = AMBER);
         if (L.error[0] && L.script) bare_text("The last correct version shows until you correct the file.", .size = 11, .color = DIM);
-        if (L.script && vis_script_author(L.script)[0]) bare_text(bare_fmt("Made by %s", vis_script_author(L.script)), .size = 12, .color = DIM);
-        bare_row(.gap = 6) {
+        bare_row(.width = BARE_GROW, .gap = 10, .align = BARE_CENTER) {
             if (!own && opts_chip(BARE_ID("vis_copy"), "Make a copy to change", false, BARE_ROLE_BUTTON)) copy_built_in();
             if (own && opts_chip(BARE_ID("vis_edit"), "Edit", false, BARE_ROLE_BUTTON)) edit();
-            if (opts_chip(BARE_ID("vis_add_file"), "Add a file\xE2\x80\xA6", false, BARE_ROLE_BUTTON))
-                bare_file_dialog(BARE_ID("vis_add"), BARE_FILE_OPEN, "Visualizers:cqvis", NULL);
-            if (opts_chip(BARE_ID("vis_folder"), "Open folder", false, BARE_ROLE_BUTTON)) open_folder();
+            if (L.script && vis_script_author(L.script)[0])
+                bare_text(bare_fmt("Made by %s", vis_script_author(L.script)), .size = 12, .color = DIM, .nowrap = true, .ellipsis = true, .max_lines = 1);
         }
-        bare_text(own ? "Save the file and the player shows the change at once. To share it, send the file."
-                      : "A visualizer is one .cqvis file. It only draws: it can't open your files or use the internet.", .size = 11, .color = DIM);
+        if (own) bare_text("Save the file and the player shows the change at once. To share it, send the file.", .size = 11, .color = DIM);
     }
     if (L.script && !vis_script_error(L.script)[0]) settings();
 }

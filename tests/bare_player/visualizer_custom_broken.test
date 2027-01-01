@@ -11,6 +11,7 @@ click tab "Visualizer"
 expect radio "bad" checked
 expect button "Edit"
 shot "visualizer_custom_broken.png"
+click tab "Shapes"
 click radio "Warp"
 expect text "This visualizer has an error" gone
 expect button "Make a copy to change"
